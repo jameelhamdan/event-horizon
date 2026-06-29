@@ -15,7 +15,7 @@ import logging
 import re
 from datetime import datetime, timedelta, timezone as dt_tz
 
-from services.text_utils import tokenize as _tokenize, jaccard as _jaccard
+from services.utils import tokenize as _tokenize, jaccard as _jaccard
 
 logger = logging.getLogger(__name__)
 

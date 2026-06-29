@@ -85,11 +85,9 @@ class OpenAICompatLLMService(BaseLLMService):
     Generic OpenAI-compatible chat client.
 
     Proxy resolution order (first configured wins):
-      1. proxy_pool (ProxyPool) — open-source proxies fetched and validated at
-         runtime; pool provides the URL, key rotation continues independently.
-      2. http_proxies — static (proxy_url, api_key) pairs from OPENROUTER_HTTP_PROXIES;
+      1. http_proxies — static (proxy_url, api_key) pairs from OPENROUTER_HTTP_PROXIES;
          keys are "loosely tied" (paired at init from the key pool, not 1:1 locked).
-      3. Direct — base_url + key, both rotated round-robin.
+      2. Direct — base_url + key, both rotated round-robin.
     """
 
     def __init__(
@@ -98,7 +96,6 @@ class OpenAICompatLLMService(BaseLLMService):
         api_keys: str | list[str],
         model: str,
         http_proxies: list[tuple[str, str]] | None = None,
-        proxy_pool=None,  # ProxyPool | None — avoids circular import at class level
     ) -> None:
         if not base_urls:
             raise LLMError('OpenAICompatLLMService requires at least one base_url')
@@ -119,9 +116,6 @@ class OpenAICompatLLMService(BaseLLMService):
         )
         self._proxy_lock = threading.Lock()
 
-        # Dynamic open-source pool — takes precedence over static pairs.
-        self._proxy_pool = proxy_pool
-
     def _next_url(self) -> str:
         with self._url_lock:
             return next(self._url_cycle)
@@ -132,19 +126,7 @@ class OpenAICompatLLMService(BaseLLMService):
 
     def _build_client(self, base_url: str) -> OpenAI:
         """Pick the next proxy + key and return a configured OpenAI client."""
-        # 1. Dynamic open-source pool: proxy URL from pool, key from key cycle.
-        if self._proxy_pool is not None:
-            proxy_url = self._proxy_pool.next_proxy()
-            api_key = self._next_key()
-            if proxy_url:
-                return OpenAI(
-                    base_url=base_url,
-                    api_key=api_key,
-                    http_client=httpx.Client(proxy=proxy_url),
-                )
-            return OpenAI(base_url=base_url, api_key=api_key)
-
-        # 2. Static (proxy_url, api_key) pairs from OPENROUTER_HTTP_PROXIES.
+        # 1. Static (proxy_url, api_key) pairs from OPENROUTER_HTTP_PROXIES.
         if self._proxy_cycle is not None:
             with self._proxy_lock:
                 proxy_url, api_key = next(self._proxy_cycle)
@@ -154,7 +136,7 @@ class OpenAICompatLLMService(BaseLLMService):
                 http_client=httpx.Client(proxy=proxy_url),
             )
 
-        # 3. Direct — no proxy.
+        # 2. Direct — no proxy.
         return OpenAI(base_url=base_url, api_key=self._next_key())
 
     def chat(self, messages: list[dict], **kwargs) -> str:
@@ -252,22 +234,15 @@ class FallbackLLMService(BaseLLMService):
 
 def _provider_specs() -> dict[str, dict]:
     """
-    Provider definitions. Available providers: openrouter, ollama.
+    Provider definitions. Available providers: openrouter, ollama, groq, cerebras.
 
     OpenRouter endpoint modes (configure one):
-      - OPENROUTER_PROXY_URLS: comma-separated pre-authenticated base URLs, rotated
-        round-robin (no api_key needed).
+      - OPENROUTER_PROXY_URLS: comma-separated pre-authenticated base URLs, rotated round-robin.
       - OPENROUTER_API_KEYS: comma-separated keys against the direct openrouter.ai endpoint.
 
-    Network-level proxy options (stackable on top of either endpoint mode):
-      - OPENROUTER_PROXY_POOL_ENABLED=true: auto-fetch + validate open-source proxy lists
-        from GitHub / ProxyScrape; refreshes every OPENROUTER_PROXY_REFRESH_HOURS hours.
-        Custom sources can be set via OPENROUTER_PROXY_SOURCES (comma-separated URLs).
-      - OPENROUTER_HTTP_PROXIES: static 'http://host:port::api_key,...' pairs; the
-        '::api_key' suffix is optional — proxies without a key draw from OPENROUTER_API_KEYS
-        in round-robin (loosely tied: pool and proxy list may differ in length).
-
-    When both pool and static proxies are configured, the pool takes precedence.
+    Optional network-level HTTP proxies (OPENROUTER_HTTP_PROXIES):
+      Static 'http://host:port::api_key,...' pairs; the '::api_key' suffix is optional —
+      proxies without a key draw from OPENROUTER_API_KEYS in round-robin.
     """
     proxy_urls = _parse_csv(getattr(settings, 'OPENROUTER_PROXY_URLS', ''))
     raw_keys = _parse_csv(getattr(settings, 'OPENROUTER_API_KEYS', ''))
@@ -276,25 +251,12 @@ def _provider_specs() -> dict[str, dict]:
     http_proxy_csv = getattr(settings, 'OPENROUTER_HTTP_PROXIES', '')
     http_proxies = _parse_proxy_entries(http_proxy_csv, raw_keys) if http_proxy_csv else None
 
-    proxy_pool = None
-    if getattr(settings, 'OPENROUTER_PROXY_POOL_ENABLED', False):
-        from services.proxy_pool import get_proxy_pool
-        sources_csv = getattr(settings, 'OPENROUTER_PROXY_SOURCES', '')
-        sources = _parse_csv(sources_csv) if sources_csv else None
-        proxy_pool = get_proxy_pool(
-            sources=sources,
-            refresh_hours=float(getattr(settings, 'OPENROUTER_PROXY_REFRESH_HOURS', 6)),
-            validate_timeout=int(getattr(settings, 'OPENROUTER_PROXY_VALIDATE_TIMEOUT', 5)),
-            max_pool_size=int(getattr(settings, 'OPENROUTER_PROXY_MAX_POOL', 100)),
-        )
-
     if proxy_urls:
         openrouter_spec = {
             'base_urls': proxy_urls,
             'api_keys': _NO_KEY,
             'model': model,
             'http_proxies': http_proxies,
-            'proxy_pool': proxy_pool,
         }
     else:
         openrouter_spec = {
@@ -302,7 +264,6 @@ def _provider_specs() -> dict[str, dict]:
             'api_keys': settings.OPENROUTER_API_KEYS,
             'model': model,
             'http_proxies': http_proxies,
-            'proxy_pool': proxy_pool,
         }
 
     groq_keys = _parse_csv(getattr(settings, 'GROQ_API_KEYS', ''))
@@ -342,7 +303,6 @@ def _build_backend(name: str, spec: dict) -> BaseLLMService:
         spec['api_keys'],
         spec['model'],
         http_proxies=spec.get('http_proxies'),
-        proxy_pool=spec.get('proxy_pool'),
     )
 
 
