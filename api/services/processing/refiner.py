@@ -250,7 +250,7 @@ def classify_zeroshot(
 
     Returns (category, sub_category, confidence) per text, or (None, None, 0.0)
     where the model is unavailable or a chunk failed (caller falls back)."""
-    from services.processing.annotator import best_sub
+    from services.processing.annotator import best_sub_batch
 
     pipes = _zeroshot_primary_pipeline() if single else _zeroshot_pipeline()
     if not pipes:
@@ -268,6 +268,11 @@ def classify_zeroshot(
         except Exception:
             logger.exception('[zeroshot] classify failed (%d text(s))', len(chunk))
             continue
+
+        # Pass 1: resolve category + confidence per text (no embedding calls yet).
+        valid_j: list[int] = []
+        categories: list[str] = []
+        confidences: list[float] = []
         for j, text in enumerate(chunk):
             agg: dict[str, float] = {}
             for raw in per_model:
@@ -285,7 +290,19 @@ def classify_zeroshot(
                 if best:
                     category = _ZEROSHOT_LABELS[best]
             category = _apply_category_gates(category, text, downgrade_to_general)
-            sub = best_sub(category, [text])[0]
+            valid_j.append(j)
+            categories.append(category)
+            confidences.append(float(confidence))
+
+        # Pass 2: one shared encode() call for every text in the chunk that
+        # needs a sub-category, instead of one encode() call per article —
+        # community_detection-scale batching applies here too (see
+        # clustering.py's _BATCH_SIZE rationale: per-call overhead dominates
+        # for short, headline-length inputs on CPU).
+        subs = best_sub_batch(categories, [chunk[j] for j in valid_j])
+
+        for pos, j in enumerate(valid_j):
+            category, sub, confidence, text = categories[pos], subs[pos], confidences[pos], chunk[j]
             # 'protest-policy' embeds close to ordinary-crime phrasing; without
             # real protest vocabulary it's the wrong sub. Same destructive-downgrade
             # trap as the conflict/disaster gates above (see _apply_category_gates
@@ -298,7 +315,7 @@ def classify_zeroshot(
             # category — regardless of refine vs. primary pass.
             if category == 'political' and sub == 'protest-policy' and not _PROTEST_EVIDENCE.search(text):
                 sub = 'other'
-            results[i + j] = (category, sub, float(confidence))
+            results[i + j] = (category, sub, confidence)
     return results
 
 

@@ -134,7 +134,10 @@ def evaluate_return_mae(start, end, step_days=30, train_window_days=None):
             continue
         assert train['date'].max() <= test['date'].min(), 'LEAKAGE: train/test overlap'
 
-        reg = LGBMRegressor(n_estimators=200, learning_rate=0.05, num_leaves=31, min_child_samples=20, verbose=-1)
+        # n_jobs capped — see services/forecasting/model.py's LGBM_N_JOBS
+        # docstring (avoids oversubscribing the host's 12 logical threads
+        # alongside worker-heavy).
+        reg = LGBMRegressor(n_estimators=200, learning_rate=0.05, num_leaves=31, min_child_samples=20, verbose=-1, n_jobs=4)
         reg.fit(train[cols].astype(float).values, train['y_ret_1'].astype(float).values)
         pred = reg.predict(test[cols].astype(float).values)
         y = test['y_ret_1'].astype(float).values

@@ -43,7 +43,24 @@ single registry (`services/stages.py`) executed by exactly two Celery tasks (see
 Each stage in the registry declares its own `chunk_size`/`limit`/`queue`/
 `every_minutes` — to change a stage's throughput, edit its entry in
 `services/stages.py`, not env vars. Scale worker capacity by adding
-`worker-heavy` replicas in `docker-compose.yml` (no code change).
+`worker-heavy` replicas in `docker-compose.yml`, or by raising its
+`--concurrency` (paired with `OMP_NUM_THREADS`/`MKL_NUM_THREADS` so
+`concurrency × threads` never exceeds the host's logical CPU count — see the
+comment on `worker-heavy` in `docker-compose.yml` for the current sizing and
+why more, thinner processes beat fewer, fatter ones for a queue that mixes
+live and bulk traffic). `train_forecast_model_task`/`run_forecast_task`'s
+LightGBM calls cap their own `n_jobs` (`services/forecasting/model.py`'s
+`LGBM_N_JOBS`) and `worker-bulk` carries the same thread env caps, so a
+training run on `bulk` can't oversubscribe the host on top of whatever
+`worker-heavy` is already using.
+
+**Watchdogs (cron, `default` queue).** Both are no-ops (cheap) once their
+target condition is satisfied, so safe to leave scheduled indefinitely:
+
+| Task | Trigger | Gate |
+|------|---------|------|
+| `resume_deferred_backfill_task` | Re-dispatches `reprocess_corpus_task(scope='deferred')` if the deferred backlog is nonzero and no such run is already queued/running — recovers a `scope='deferred'` backfill left mid-run by a worker/broker crash | `AUTO_RESUME_DEFERRED_BACKFILL` (off by default — enable only while a large deferred backfill is in flight) |
+| `advance_priority_backfill_task` | Auto-advances one tagged cohort (`Article.priority_backfill_batch`, set by a one-off migration — e.g. `migrations/core/0025`-`0026`) through annotate → refine-healing → an aggregate sweep, unattended. Exists so a targeted backfill needs exactly one deploy instead of a human noticing each phase's drain and deploying the next migration by hand. | `PRIORITY_BACKFILL_AUTO_ADVANCE` (**on** by default — scoped to one specific batch tag, so it carries none of the "could surprise-fire on an unrelated backfill" risk the flag above guards against) |
 
 **Coordination.** Downstream stages stay on their own cadence and operate on
 whatever is ready (eventually-consistent; idempotent upserts mean nothing is

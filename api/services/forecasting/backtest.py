@@ -88,7 +88,9 @@ def _run_model_arm(frame, horizon, origins, train_window_days):
         # Leakage self-check: no training row may be dated at/after any test row.
         assert train['date'].max() <= t_o < test['date'].min(), 'LEAKAGE: train/test overlap'
 
-        clf = LGBMClassifier(n_estimators=200, learning_rate=0.05, num_leaves=31, min_child_samples=20, verbose=-1)
+        # n_jobs capped — see model.py's LGBM_N_JOBS docstring (avoids
+        # oversubscribing the host's 12 logical threads alongside worker-heavy).
+        clf = LGBMClassifier(n_estimators=200, learning_rate=0.05, num_leaves=31, min_child_samples=20, verbose=-1, n_jobs=4)
         clf.fit(train[cols].astype(float).values, train[ycol].astype(int).values)
         p = clf.predict_proba(test[cols].astype(float).values)[:, 1]
         proba.extend(p.tolist())

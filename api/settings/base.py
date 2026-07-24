@@ -249,6 +249,14 @@ STREAM_FOREX_ENABLED = config('STREAM_FOREX_ENABLED', default=True, cast=bool)
 # only while such a backfill is in flight, off again once the deferred count
 # reaches 0, so it isn't silently re-dispatching reprocess_corpus_task forever.
 AUTO_RESUME_DEFERRED_BACKFILL = config('AUTO_RESUME_DEFERRED_BACKFILL', default=False, cast=bool)
+# Default True (unlike AUTO_RESUME_DEFERRED_BACKFILL above): advance_priority_backfill_task
+# (api/crontab) is scoped to exactly one tagged cohort (Article.priority_backfill_batch —
+# see migrations/core/0025-0026) and is a genuine no-op outside that cohort's exact
+# state transitions, so leaving it on by default carries none of the "could
+# surprise-fire for an unrelated future backfill" risk the flag above guards
+# against — the whole point is finishing this backfill unattended. Flip off only
+# to pause it (e.g. investigating something) without redeploying.
+PRIORITY_BACKFILL_AUTO_ADVANCE = config('PRIORITY_BACKFILL_AUTO_ADVANCE', default=True, cast=bool)
 
 # ── DRF throttling — rate-limit anonymous traffic on the public read API.
 REST_FRAMEWORK = {
@@ -479,7 +487,7 @@ CELERY_QUEUE_TIME_LIMITS = {
 # should render instantly even when a queue's workers are down.
 CELERY_QUEUE_WORKERS = {
     'default': 4,
-    'heavy': 2,  # keep in sync with worker-heavy --concurrency in docker-compose.yml
+    'heavy': 3,  # keep in sync with worker-heavy --concurrency in docker-compose.yml
     'bulk': 1,
 }
 

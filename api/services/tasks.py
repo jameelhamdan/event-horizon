@@ -876,6 +876,107 @@ def resume_deferred_backfill_task() -> dict:
     return {'remaining': remaining, 'dispatched': True}
 
 
+PRIORITY_BACKFILL_BATCH_TAG = 'fc_train_2026_07'  # keep in sync with migrations/core/0026
+PRIORITY_BACKFILL_TRAIN_WINDOW_DAYS = 540 + 60     # FORECAST_TRAIN_WINDOW_DAYS + buffer
+PRIORITY_BACKFILL_DISPATCH_BATCH_SIZE = 8          # matches services/stages.py annotate chunk_size
+
+
+@shared_task(**_RETRY_KW)
+def advance_priority_backfill_task() -> dict:
+    """Auto-advance watchdog for the July 2026 forecasting-training priority
+    backfill: migrations/core/0025-0026 tag a 10k-article cohort
+    (Article.priority_backfill_batch=PRIORITY_BACKFILL_BATCH_TAG) and dispatch
+    its annotate pass; this task takes it the rest of the way — refine-healing,
+    then the aggregate sweep — unattended, once each phase is actually ready,
+    instead of requiring someone to notice a drain and manually deploy the next
+    step. A separate migration per phase, each gated on manually noticing the
+    previous one had drained, is exactly the sort of thing that silently
+    stalls for weeks if nobody's watching closely.
+
+    Why not just call reprocess_corpus_task(scope='unfinished') on a timer —
+    it already dispatches the same three operations (fetched->annotate,
+    refine->heal, re-aggregate). Two differences that matter here: it selects
+    by date range, not by BATCH_TAG, so it can't target just this cohort
+    without also sweeping in unrelated articles; and it fires all three
+    dispatches in the same pass with best-effort ordering only (its own
+    docstring: aggregate can dispatch before annotate/refine finish) — fine
+    for its use case, wrong for this one, where aggregate must not cluster
+    the cohort on incomplete category/geo/intensity values. This task is
+    strictly sequential: it won't touch refine until annotate's fetched-count
+    is 0, and won't aggregate until refine's is 0 too.
+
+    State machine per tick, one branch fires (checked in pipeline order):
+      1. Cohort not tagged yet (0026 hasn't been deployed/applied) -> no-op.
+      2. Some of the cohort still at stage='fetched' -> annotate hasn't
+         finished; if nothing's currently in flight (a batch could've been
+         lost to a worker/broker crash), re-dispatch the remainder. Otherwise
+         wait for the next tick.
+      3. Annotate is done but some of the cohort is at stage='refine' ->
+         dispatch the refine judge over whatever's left, same in-flight guard.
+      4. Both empty -> the cohort is fully terminal (annotated/refined).
+         Sweep its ~600-day window into Events via the same per-week
+         historical aggregator reprocess_corpus_task(scope='unfinished') uses
+         internally — routine aggregate/aggregate_full_task only sweep a
+         trailing 72h/168h window, so these older backfill articles would
+         never otherwise be picked up. Cache-gated (services.cache) so this
+         doesn't re-enqueue ~86 aggregate jobs on every tick once it's already
+         been done once — aggregate_history_window_task is idempotent/cheap
+         to redo, but there's no reason to spam it forever.
+
+    Gated by PRIORITY_BACKFILL_AUTO_ADVANCE (default True — see settings/base.py
+    for why this one defaults on unlike AUTO_RESUME_DEFERRED_BACKFILL above).
+    Scheduled every 15 min (api/crontab); every branch no-ops cheaply once the
+    cohort is fully done, so it's safe to leave scheduled indefinitely.
+    """
+    import core.models as m
+    from services.cache import cache_get, cache_set
+
+    qs = m.Article.objects.filter(priority_backfill_batch=PRIORITY_BACKFILL_BATCH_TAG)
+    if not qs.exists():
+        return {'stage': 'not-started'}
+
+    def _in_flight(task) -> bool:
+        name = getattr(task, 'name', None) or task.__name__
+        return m.TaskRun.objects.filter(
+            task_name=name, status__in=[m.TaskRun.Status.QUEUED, m.TaskRun.Status.RUNNING],
+        ).exists()
+
+    fetched_ids = list(qs.filter(stage=m.Article.STAGE_FETCHED).values_list('id', flat=True))
+    if fetched_ids:
+        if _in_flight(annotate_deferred_batch_task):
+            return {'stage': 'annotate', 'remaining': len(fetched_ids), 'dispatched': False, 'reason': 'already in flight'}
+        _dispatch_batches([str(i) for i in fetched_ids], PRIORITY_BACKFILL_DISPATCH_BATCH_SIZE, annotate_deferred_batch_task, rehydrate=False)
+        logger.info('advance_priority_backfill_task: re-dispatched annotate for %d article(s)', len(fetched_ids))
+        return {'stage': 'annotate', 'remaining': len(fetched_ids), 'dispatched': True}
+
+    refine_ids = list(qs.filter(stage=m.Article.STAGE_REFINE).values_list('id', flat=True))
+    if refine_ids:
+        if _in_flight(heal_refine_batch_task):
+            return {'stage': 'refine', 'remaining': len(refine_ids), 'dispatched': False, 'reason': 'already in flight'}
+        _dispatch_batches([str(i) for i in refine_ids], PRIORITY_BACKFILL_DISPATCH_BATCH_SIZE, heal_refine_batch_task)
+        logger.info('advance_priority_backfill_task: dispatched refine for %d article(s)', len(refine_ids))
+        return {'stage': 'refine', 'remaining': len(refine_ids), 'dispatched': True}
+
+    marker = f'priority_backfill:{PRIORITY_BACKFILL_BATCH_TAG}:aggregated'
+    if cache_get(marker):
+        return {'stage': 'done'}
+
+    from services.queue import enqueue
+
+    now = datetime.now(dt_timezone.utc)
+    w_start = now - timedelta(days=PRIORITY_BACKFILL_TRAIN_WINDOW_DAYS)
+    step = timedelta(days=7)
+    weeks = 0
+    while w_start < now:
+        w_end = min(w_start + step, now)
+        enqueue(aggregate_history_window_task, w_start, w_end, True, queue='heavy')
+        weeks += 1
+        w_start = w_end
+    cache_set(marker, True, timeout=None)
+    logger.info('advance_priority_backfill_task: cohort fully terminal — dispatched %d aggregate window(s)', weeks)
+    return {'stage': 'aggregate', 'weeks_dispatched': weeks}
+
+
 def _parse_backfill_date(value) -> datetime:
     """Normalize a backfill bound to a UTC datetime (accepts YYYY-MM-DD strings)."""
     if isinstance(value, datetime):

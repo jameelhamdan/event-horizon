@@ -121,6 +121,13 @@ def rate_intensity(category: str, sub_category: str | None, text: str) -> float:
     return round(max(0.0, min(1.0, score)), 4)
 
 
+def _sub_from_sim_row(category: str, sim_row) -> str | None:
+    pairs, _ = _prototypes()
+    in_cat = [(float(sim_row[j]), pair[1]) for j, pair in enumerate(pairs) if pair[0] == category]
+    score, sub = max(in_cat)
+    return sub if score >= _SUB_FLOOR else 'other'
+
+
 def best_sub(category: str, texts: list[str]) -> list[str | None]:
     """Best sub-category slug within a fixed *category* for each text — used by
     the refiner to complete a judge's category-only verdict. Falls back to
@@ -130,14 +137,25 @@ def best_sub(category: str, texts: list[str]) -> list[str | None]:
 
     if not texts:
         return []
-    pairs, proto_emb = _prototypes()
+    _, proto_emb = _prototypes()
     sim = util.cos_sim(get_clusterer().encode(texts), proto_emb)
-    out: list[str | None] = []
-    for i in range(len(texts)):
-        in_cat = [(float(sim[i][j]), pair[1]) for j, pair in enumerate(pairs) if pair[0] == category]
-        score, sub = max(in_cat)
-        out.append(sub if score >= _SUB_FLOOR else 'other')
-    return out
+    return [_sub_from_sim_row(category, sim[i]) for i in range(len(texts))]
+
+
+def best_sub_batch(categories: list[str], texts: list[str]) -> list[str | None]:
+    """Like best_sub, but each text carries its own category (parallel list) —
+    one shared encode() call for the whole batch instead of one per text.
+    Used by classify_zeroshot, where each article's category is resolved
+    just before its sub-category, and articles in the same chunk can land on
+    different categories."""
+    from sentence_transformers import util
+    from services.processing.clustering import get_clusterer
+
+    if not texts:
+        return []
+    _, proto_emb = _prototypes()
+    sim = util.cos_sim(get_clusterer().encode(texts), proto_emb)
+    return [_sub_from_sim_row(cat, sim[i]) for i, cat in enumerate(categories)]
 
 
 def _extract_summary(content: str) -> str:

@@ -69,18 +69,38 @@ Work is split by cost, not by feature. The pipeline itself is a **stage
 registry** (`services/stages.py`) — every stage declares which of these three
 queues it runs on; see [pipeline.md](pipeline.md) for the full stage list.
 
-- **`default`** — fast I/O: the `fetch` pipeline stage, `pipeline_tick_task`
-  itself, `dispatch_stage_task`, price/notam/earthquake/forex streams
-  (`run_stream_task`).
+Two routing paths land a task on a queue, and they can disagree if not kept in
+sync: cron entries (`api/crontab`, via `manage.py run_task`) and the admin
+dashboard's one-click triggers both resolve through `services/task_registry.py`'s
+`HEAVY_TASKS`/`BULK_TASKS` sets (anything not listed falls through to
+`default`); tasks that are only ever dispatched *programmatically* from other
+task code (never cron/dashboard-invoked directly) pick their queue via an
+explicit `enqueue(fn, queue=..., ...)` call at the call site instead, bypassing
+the registry entirely. `task_registry.py` is the single source of truth for the
+former; grep call sites for the latter. The breakdown below is checked against
+both.
+
+- **`default`** — fast I/O and light dispatchers: the `fetch` pipeline stage,
+  `pipeline_tick_task` itself, `dispatch_stage_task`, price/notam/earthquake/forex
+  streams (`run_stream_task`), `score_forecasts_task`, `bootstrap_initial_data_task`
+  (explicit `queue='default'` at both its call sites — `core/apps.py`,
+  `core/admin_dashboard.py` — it only fans out to `bulk`/elsewhere, doesn't do
+  the work itself), `resume_deferred_backfill_task`, `advance_priority_backfill_task`
+  (both light dispatch-only watchdogs — see [operations.md](operations.md)).
 - **`heavy`** — anything CPU- or model-bound: the `analyze`/`annotate`/`refine`/
   `aggregate`/`tag`/`route` pipeline stages (via `run_stage_chunk_task`),
-  `discover_topics_task`, `refresh_topics_task`, `run_forecast_task`,
-  `score_forecasts_task`, `train_forecast_model_task`, `generate_newsletter_task`,
-  `backfill_day_chunk_task` (one day × a few sources — fetch, save, annotate,
-  bounded to the queue's ~10min default time limit).
+  `discover_topics_task`, `refresh_topics_task`, `generate_newsletter_task`,
+  `aggregate_full_task`, `backfill_day_chunk_task` (explicit `queue='heavy'` —
+  one day × a few sources: fetch, save, annotate, bounded to the queue's
+  ~10min default time limit).
 - **`bulk`** — long one-shot jobs / pure dispatchers: `backfill_history_task`
-  (dispatches `backfill_day_chunk_task` onto `heavy`, does no fetching itself),
-  `backfill_prices_task`, `bootstrap_initial_data_task`.
+  (explicit `queue='bulk'` — dispatches `backfill_day_chunk_task` onto `heavy`,
+  does no fetching itself), `backfill_prices_task`, `train_forecast_model_task`,
+  `run_forecast_task`, `reprocess_corpus_task`. **Not** `run_forecast_task`/
+  `train_forecast_model_task` on `heavy` — LightGBM is CPU-heavy but loads no
+  transformer/embedding model, so it belongs with the other bulk one-shot jobs,
+  not competing with `heavy`'s continuously-running NLP stack for its tighter
+  memory budget (see [operations.md](operations.md) on `LGBM_N_JOBS`).
 
 `enqueue(fn, queue='heavy', ...)` selects the queue. When `TASK_QUEUE_ENABLED=False`
 (dev default) `enqueue()` calls the function **synchronously** — no Redis or worker
@@ -88,18 +108,19 @@ needed locally.
 
 ```mermaid
 flowchart TB
-    subgraph DEFAULT["default queue · worker-light · fast I/O"]
+    subgraph DEFAULT["default queue · worker-light · fast I/O + light dispatch"]
         D1[pipeline_tick_task] --- D2[fetch stage] --- D3[run_stream_task ×4]
+        D4[score_forecasts_task] --- D5[bootstrap_initial_data_task]
+        D6[resume_deferred_backfill_task /<br/>advance_priority_backfill_task]
     end
-    subgraph HEAVY["heavy queue · worker-heavy · CPU / LLM"]
+    subgraph HEAVY["heavy queue · worker-heavy · CPU / transformer models"]
         H1[analyze / annotate / refine<br/>stages] --- H2[aggregate stage]
         H3[tag stage / discover_topics] --- H4[route stage]
-        H5[run_forecast / score_forecasts / train] --- H6[generate_newsletter]
-        H7[backfill_day_chunk_task]
+        H5[generate_newsletter_task] --- H6[backfill_day_chunk_task]
     end
     subgraph BULK["bulk queue · worker-bulk · long one-shot jobs / dispatchers"]
         B1[backfill_history_task<br/>dispatcher only] --- B2[backfill_prices_task]
-        B3[bootstrap_initial_data_task]
+        B3[train_forecast_model_task /<br/>run_forecast_task] --- B4[reprocess_corpus_task]
     end
 ```
 
