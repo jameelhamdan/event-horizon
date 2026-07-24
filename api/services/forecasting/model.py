@@ -18,6 +18,15 @@ from django.conf import settings
 
 from .features import feature_columns
 
+# LightGBM defaults n_jobs to every visible CPU. This task runs on the `bulk`
+# queue (services/task_registry.py), whose container has no OMP_NUM_THREADS/
+# MKL_NUM_THREADS cap (docker-compose.yml worker-bulk) — left uncapped,
+# training would compete for the same 12 logical threads `worker-heavy`'s
+# 3 processes already fully claim (docker-compose.yml worker-heavy), the same
+# oversubscription pathology commit 1d2df6e fixed for worker-heavy alone.
+# 4 matches worker-bulk's OMP_NUM_THREADS/MKL_NUM_THREADS env caps.
+LGBM_N_JOBS = 4
+
 logger = logging.getLogger(__name__)
 
 _cache: dict[int, dict] = {}
@@ -62,6 +71,7 @@ def train(frame, horizon: int) -> dict:
     base_clf = LGBMClassifier(
         n_estimators=300, learning_rate=0.05, num_leaves=31,
         subsample=0.8, colsample_bytree=0.8, min_child_samples=20, verbose=-1,
+        n_jobs=LGBM_N_JOBS,
     )
     # Calibrate P(up). Isotonic needs samples; fall back to sigmoid, then raw on failure.
     clf = base_clf
@@ -77,6 +87,7 @@ def train(frame, horizon: int) -> dict:
     lgbm_reg_kwargs = dict(
         n_estimators=300, learning_rate=0.05, num_leaves=31,
         subsample=0.8, colsample_bytree=0.8, min_child_samples=20, verbose=-1,
+        n_jobs=LGBM_N_JOBS,
     )
     # Estimate resid_std on a held-out validation set (last 20% of the time-ordered frame)
     # so the confidence band reflects out-of-sample error, not in-sample fit.

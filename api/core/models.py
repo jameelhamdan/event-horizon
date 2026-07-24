@@ -207,6 +207,12 @@ class Article(models.Model):
     # (scope=deferred) annotates them later and clears this flag.
     annotation_deferred = models.BooleanField(default=False)
 
+    # Tags the cohort selected by a one-off priority backfill (see
+    # migrations/core/0025-0028) so later phases (refine healing, aggregation)
+    # can find the same articles deterministically across however long the
+    # backfill takes to drain. Null for every article outside such a cohort.
+    priority_backfill_batch = models.CharField(max_length=32, null=True, blank=True)
+
     updated_on = models.DateTimeField(auto_now=True)
     created_on = models.DateTimeField(auto_now_add=True)
     extra_data = models.JSONField(default=dict, blank=True)
@@ -262,6 +268,8 @@ class Article(models.Model):
             # non-partial index is what id__in batch lookups (e.g.
             # annotate_deferred_batch_task) actually seek against.
             models.Index(fields=['id'], name='core_article_id_plain_idx'),
+            # Priority-backfill cohort lookups (migrations/core/0025-0028).
+            models.Index(fields=['priority_backfill_batch'], name='core_article_prio_batch_idx'),
         ]
 
     def __str__(self):

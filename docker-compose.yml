@@ -69,36 +69,47 @@ services:
           memory: 1g
     memswap_limit: 1g
 
-  # Steady NLP work — 2 workers. Each prefork child lazily loads its own copy
+  # Steady NLP work — 3 workers. Each prefork child lazily loads its own copy
   # of the local ML stack (MiniLM + FinBERT + MarianMT + NER + zero-shot
   # deberta-v3/bge-m3 — measured ~1.1GB RSS warm with all loaded and exercised;
   # the refine ensemble's second model pushes a busy child toward ~2GB), so RAM
-  # scales with --concurrency. --concurrency=2 doubles annotate/refine throughput
-  # (the 100k+ corpus reprocess is CPU-bound on this stage) now that the external
-  # llm-api/ollama no longer shares this box and its ~16GB is free. Keep
-  # --concurrency in sync with CELERY_QUEUE_WORKERS in api/settings/base.py.
+  # scales with --concurrency. Host CPU is an i5-11500: 6 physical cores / 12
+  # logical threads via hyperthreading — NOT 12 independent cores. HT gives
+  # limited benefit to a single process's AVX/matmul-bound BLAS threads (they
+  # contend for the same execution ports), but distinct worker *processes*
+  # exploit it better (one process's memory stall lets a sibling HW thread make
+  # progress). That's why --concurrency=3 (more independent processes, fewer
+  # threads each) is favored over --concurrency=2 here even though both request
+  # 12 total threads: 3 slots also means live 'analyze'/'annotate' traffic has
+  # two chances instead of one to land on a free slot instead of queuing behind
+  # bulk reprocessing on this same queue (no priority separation between them
+  # yet — see commit 1d2df6e). Keep --concurrency in sync with
+  # CELERY_QUEUE_WORKERS in api/settings/base.py.
   worker-heavy:
     <<: *api-build
     restart: always
     # max-memory-per-child (KB) recycles a child once its own RSS crosses
     # 2.4GB — over 2x the measured warm baseline, so normal operation never
     # trips it — a tighter, per-process complement to max-tasks-per-child
-    # that catches a leak by memory instead of task count. With --concurrency=2
-    # worst-case active RSS is ~2 × 2.4GB = 4.8GB; the container cap below is
-    # sized well above that for fork/spike/recycle-overlap headroom.
-    command: sh -c "celery -A app worker -Q heavy --concurrency=2 --pool=prefork -O fair --max-tasks-per-child=200 --max-memory-per-child=2400000 -n heavy@%h"
+    # that catches a leak by memory instead of task count. This cap is a
+    # per-process characteristic (unrelated to how many siblings exist), so
+    # it's unchanged from the --concurrency=2 config. With --concurrency=3,
+    # worst-case steady-state active RSS is ~3 × 2.4GB = 7.2GB; the container
+    # cap below adds a 4th child's worth for recycle-overlap (an old child can
+    # briefly coexist with its just-forked replacement) plus headroom.
+    command: sh -c "celery -A app worker -Q heavy --concurrency=3 --pool=prefork -O fair --max-tasks-per-child=200 --max-memory-per-child=2400000 -n heavy@%h"
     environment:
       # Celery's prefork pool forks per-task worker processes — safety default
       # in case anything ever loads an HF tokenizer in the parent (its background
       # thread pool can deadlock a forked child otherwise).
       - TOKENIZERS_PARALLELISM=false
-      # PyTorch/BLAS default to using every visible core per process. With
-      # --concurrency=2 that's 2 processes each trying to claim all 12 host
-      # cores, fighting over threads instead of splitting them. Cap each
-      # child at host_cores / concurrency (6) so the pair covers the host
-      # exactly once instead of oversubscribing it ~2x.
-      - OMP_NUM_THREADS=6
-      - MKL_NUM_THREADS=6
+      # PyTorch/BLAS default to using every visible (logical) core per process.
+      # With --concurrency=3 that's 3 processes each trying to claim all 12
+      # logical threads, fighting over them instead of splitting them. Cap each
+      # child at logical_threads / concurrency (4) so the trio covers the host
+      # exactly once instead of oversubscribing it ~3x.
+      - OMP_NUM_THREADS=4
+      - MKL_NUM_THREADS=4
     depends_on:
       mongo:
         condition: service_started
@@ -107,18 +118,18 @@ services:
     env_file: .env.app
     volumes:
       - ./media_data:/app/media
-    # 14g for 2 model children (~4.8GB worst-case active) — the rest is
-    # leak/spike/recycle-overlap headroom. This is the only queue that runs
-    # continuously (annotate + refine) and the throughput bottleneck for the
-    # corpus reprocess, so it gets the largest slice of the freed budget — see
-    # the accounting note above worker-bulk. memswap_limit == memory: no extra
-    # swap beyond the hard cap, so an overrun is killed immediately instead of
-    # swapping/thrashing the host into an unresponsive state.
+    # 15g for 3 model children (~7.2GB worst-case steady active + one child's
+    # cap for recycle overlap = ~9.6GB) — the rest is leak/spike headroom. This
+    # is the only queue that runs continuously (annotate + refine) and the
+    # throughput bottleneck for the corpus reprocess, so it gets the largest
+    # slice of the host budget — see the accounting note above worker-bulk.
+    # memswap_limit == memory: no extra swap beyond the hard cap, so an overrun
+    # is killed immediately instead of swapping/thrashing the host unresponsive.
     deploy:
       resources:
         limits:
-          memory: 14g
-    memswap_limit: 14g
+          memory: 15g
+    memswap_limit: 15g
 
   # Fast I/O (fetchers, stream collectors, dispatchers) — 4 workers.
   worker-light:
@@ -147,6 +158,14 @@ services:
     # interrupt a single hours-long backfill/training run — it only guards
     # against a leak accumulating across several sequential bulk jobs.
     command: sh -c "celery -A app worker -Q bulk --concurrency=1 --pool=prefork -O fair --max-memory-per-child=4000000 -n bulk@%h"
+    environment:
+      # train_forecast_model_task (LightGBM) is the one CPU-heavy job on this
+      # queue; its n_jobs is capped in code (services/forecasting/model.py's
+      # LGBM_N_JOBS) but numpy/pandas here would otherwise default to every
+      # visible core too. Capped so an overlap with worker-heavy's 3×4 (12
+      # logical threads, already fully claimed) doesn't oversubscribe the host.
+      - OMP_NUM_THREADS=4
+      - MKL_NUM_THREADS=4
     depends_on:
       - mongo
       - redis
@@ -158,16 +177,22 @@ services:
     # so it gets a smaller slice than worker-heavy. An overrun is OOM-killed
     # and retried: a contained, recoverable failure.
     #
-    # Host memory budget (32GB total). The external llm-api/ollama no longer
-    # shares this box, so its old ~16g reservation is free and goes to the two
-    # services that gate corpus-reprocess throughput — worker-heavy (now
-    # --concurrency=2) and mongo's WiredTiger cache. Current sum:
-    #   api 1g + worker-heavy 14g + worker-light 1g + worker-bulk 2g +
-    #   mongo 9g + redis 0.5g + flower 0.25g = 27.75g,
-    # leaving ~4.25g for the host OS + Docker daemon (deliberate headroom).
+    # Host memory budget (32GB total, dedicated box). Ollama is disabled (code
+    # kept, not run) and no external llm-api shares this host, so nothing needs
+    # to be reserved for either. Reserve 4g for the host OS/Docker daemon + the
+    # api service (1g of that 4g); the remaining 28g goes to whatever actually
+    # benefits — overwhelmingly worker-heavy, the only continuously-running
+    # queue (annotate + refine) and the throughput bottleneck for corpus
+    # reprocess. Current sum:
+    #   reserved (system + api) 4g + worker-heavy 15g + worker-light 1g +
+    #   worker-bulk 2g + mongo 9g + redis 0.5g + flower 0.25g = 31.75g.
     # Every cap has memswap_limit == memory (no swap beyond the hard cap, clean
-    # OOM-kill instead of host-wide thrashing). If a service needs more, trim
-    # another's cap first — the ~28g sum is the constraint, not any one line.
+    # OOM-kill instead of host-wide thrashing). worker-heavy's 15g is sized to
+    # its actual working set (see the note above that service), not maxed out
+    # for its own sake — memory was never the bottleneck here, CPU is (i5-11500,
+    # 6 cores / 12 threads), so throwing unused RAM at it wouldn't speed
+    # anything up. If a service needs more, trim another's cap first — the
+    # ~32g sum is the constraint, not any one line.
     deploy:
       resources:
         limits:
