@@ -154,7 +154,7 @@ api/
     tasks.py     Celery task definitions
     queue.py     Enqueue helpers + task run tracking
   scripts/       One-off / startup scripts (init_models.py — downloads ML weights at build time)
-  tests/         E2E and diagnostic commands (e2e_full, e2e_pipeline, test_llm, …)
+  tests/         Diagnostic commands (test_llm, forecast_e2e, …) + dependency-light unit tests
   settings/      Django configuration
   templates/     Email + admin HTML templates
   crontab        Periodic schedule (run by supercronic inside the api container)

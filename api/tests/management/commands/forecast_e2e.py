@@ -1,8 +1,8 @@
 """End-to-end forecasting flow runner — backfill → route → train → run → score → backtest.
 
-Mirrors ``e2e_pipeline`` for the prediction layer: runs each stage in order, reports per-stage
-counts/ok flags, and writes a JSON report for manual inspection. Use ``--skip-*`` to re-run a
-subset (e.g. skip the slow backfill once PriceBar is seeded).
+Runs each forecasting stage in order, reports per-stage counts/ok flags, and writes a JSON
+report for manual inspection. Use ``--skip-*`` to re-run a subset (e.g. skip the slow backfill
+once PriceBar is seeded).
 
     python manage.py forecast_e2e --years 3 --backtest
     python manage.py forecast_e2e --skip-backfill --skip-route   # train+run+score only

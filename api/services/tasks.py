@@ -827,7 +827,16 @@ def reprocess_corpus_task(
         if scope == 'unfinished':
             refine_ids = list(m.Article.objects.filter(**window, stage=m.Article.STAGE_REFINE).values_list('id', flat=True))
             refine_batches += _dispatch_batches(refine_ids, batch_size, heal_refine_batch_task)
-            enqueue(aggregate_history_window_task, w_start, w_end, True, queue='heavy')
+            if not annotate_ids and not refine_ids:
+                # Nothing fresh dispatched this week, so annotate_articles/
+                # refine_articles won't fire their own debounced aggregate
+                # trigger (services.workflow.events.trigger_aggregate_for_articles)
+                # for it. Dispatch directly — covers a week whose articles are
+                # already terminal but were never aggregated (e.g. a prior
+                # interrupted run). When there IS fresh work, the trigger
+                # already covers this window; dispatching again here would
+                # just re-cluster it twice back to back for no reason.
+                enqueue(aggregate_history_window_task, w_start, w_end, True, queue='heavy')
             aggregate_windows += 1
 
         if remaining is not None and remaining <= 0:

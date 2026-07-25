@@ -24,10 +24,6 @@ python manage.py run_task dispatch_stage_task stage_name=annotate --sync
 # Smoke-test LLM routing for a given role
 python manage.py test_llm --role analyzer_lite --prompt "your prompt"
 
-# End-to-end pipeline test (writes JSON report to results/e2e_pipeline/)
-python manage.py e2e_pipeline
-python manage.py e2e_pipeline --skip-fetch --skip-process   # --skip-process skips the annotate step
-
 # Capstone evaluation (needs Mongo with real data; writes JSON reports to results/<command>/)
 python manage.py evaluate_forecasting   # routing Precision@k + walk-forward 24h return MAE
 python manage.py evaluate_freshness     # fetch→map latency P50/P95/P99
@@ -204,7 +200,9 @@ pipeline_tick_task (every 10m) — dispatches due stages from services/stages.py
                               — re-judges category/sub/geo/intensity; stage →
                                 'refined' + refined_on; failed verdicts retry
   aggregate (30m, heavy)    — singleton: cluster + upsert Events, routes inline;
-                              trailing AGGREGATE_LIVE_WINDOW_HOURS (72h) per tick
+                              trailing AGGREGATE_LIVE_WINDOW_HOURS (72h) per tick.
+                              Repair safety net only, not the primary path new
+                              events appear through — see the trigger note below.
   tag       (60m, heavy)    — EmbeddingTopicMatcher chunks of 10 (local — no LLM)
   route     (6h, heavy)     — repair only: events that missed inline routing
 aggregate_full_task (daily 01:00) — full 168h aggregate sweep, so multi-day events
@@ -215,6 +213,18 @@ generate_newsletter_task (daily 06:00, LLM)
 pipeline_health_task (every 30m) — freshness/staleness report, persisted to Redis and
   rendered on /admin/dashboard/'s Health section (see Admin below)
 ```
+
+Aggregation is event-driven, not timer-driven: `annotate_articles`/`refine_articles`
+(`services/workflow/articles.py`) call `trigger_aggregate_for_articles`
+(`services/workflow/events.py`) as soon as a chunk finishes, which schedules a
+debounced `aggregate_history_window_task` for each `CLUSTER_DATE_WINDOW_DAYS`
+window the chunk touched (90s debounce for live articles, 900s for
+backfill-origin ones — backfill dispatch isn't date-local batch-to-batch, so a
+short debounce would repeatedly lapse and re-cluster the same window). This is
+what makes historical/backfill annotation actually produce Events without a
+separate manual aggregate step — the periodic `aggregate` stage above and the
+daily `aggregate_full_task` sweep only ever reach a trailing 72h/168h window,
+nowhere near enough for a 600-day backfill.
 
 Stream tasks run independently: prices (5m), NOTAMs (15m), earthquakes (5m), forex (15m). Each saves to MongoDB and publishes to a Redis SSE channel (`sse:prices`, `sse:notams`, `sse:earthquakes`). A stream's `fetch()`/`save()` failure propagates out of `BaseStream.run()` so the task fails visibly (TaskRun status) instead of reporting a silent 0.
 

@@ -458,6 +458,20 @@ def annotate_articles(ids: list) -> int:
     if to_save:
         Article.objects.bulk_update(to_save, update_fields, batch_size=500)
 
+    # Event-driven aggregate trigger (see services.workflow.events): schedule
+    # the affected windows now instead of waiting on the periodic 'aggregate'
+    # stage, which only scans a trailing live window and never reaches
+    # historical/backfill dates at all. Only STAGE_ANNOTATED (confident)
+    # articles qualify — STAGE_REFINE ones are NOT yet judged, and
+    # aggregate_events() has no stage filter (it only checks processed_on/
+    # location), so triggering on them would cluster the event on
+    # not-yet-refined category/geo/intensity. refine_articles below fires its
+    # own trigger once those are actually judged.
+    succeeded = [a.id for a in to_save if a.stage == Article.STAGE_ANNOTATED]
+    if succeeded:
+        from services.workflow.events import trigger_aggregate_for_articles
+        trigger_aggregate_for_articles(succeeded)
+
     return len(to_save)
 
 
@@ -496,7 +510,7 @@ def refine_articles(ids: list) -> int:
         'event_intensity', 'translations', 'extra_data', 'llm_usage',
         'stage', 'refined_on', 'refined_by', 'annotator_version', 'stage_status',
     ]
-    to_save, refined = [], 0
+    to_save, succeeded, refined = [], [], 0
     for article, verdict in zip(articles, verdicts):
         if verdict is None:
             # Leave the article's stage untouched (unset on failure) — a
@@ -513,6 +527,7 @@ def refine_articles(ids: list) -> int:
         article.annotator_version = settings.ANNOTATOR_VERSION
         mark_stage(article, 'refine', ok=True)
         to_save.append(article)
+        succeeded.append(article.id)
         refined += 1
         logger.info(
             f'[refine/{verdict["provider"]}] {article.title[:70]} → '
@@ -521,4 +536,9 @@ def refine_articles(ids: list) -> int:
 
     if to_save:
         Article.objects.bulk_update(to_save, update_fields, batch_size=500)
+
+    if succeeded:
+        from services.workflow.events import trigger_aggregate_for_articles
+        trigger_aggregate_for_articles(succeeded)
+
     return refined

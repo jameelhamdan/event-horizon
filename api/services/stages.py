@@ -192,8 +192,13 @@ def _refine_enabled() -> bool:
 def _aggregate_handler(_ids) -> int:
     from django.conf import settings
     from services.workflow import aggregate_events
-    # Live stage clusters only the trailing AGGREGATE_LIVE_WINDOW_HOURS each tick;
-    # aggregate_full_task sweeps the full EVENT_STAGE_WINDOW_HOURS daily.
+    # No longer the primary way events appear: annotate_articles/refine_articles
+    # trigger a debounced per-window aggregate as soon as their chunk finishes
+    # (services.workflow.events.trigger_aggregate_for_articles). This 30m sweep
+    # of the trailing AGGREGATE_LIVE_WINDOW_HOURS (and aggregate_full_task's
+    # daily EVENT_STAGE_WINDOW_HOURS sweep) now exist as a repair safety net —
+    # e.g. an article's window trigger was lost to a worker/broker crash before
+    # its delayed job ran.
     created, updated = aggregate_events(hours=settings.AGGREGATE_LIVE_WINDOW_HOURS)
     return created + updated
 

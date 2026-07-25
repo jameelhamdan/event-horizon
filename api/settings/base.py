@@ -431,7 +431,7 @@ LLM_ROUTES = {
 
 # ── Forecasting (event-fused symbol prediction) ───────────────────────────────
 FORECAST_ENABLED = config('FORECAST_ENABLED', default=True, cast=bool)
-FORECAST_MODEL_DIR = str(BASE_DIR / 'forecast_models')
+FORECAST_MODEL_DIR = str(BACKEND_DIR / 'forecast_models')
 FORECAST_HORIZONS_DAYS = [1, 5]    # trading-day horizons trained + served
 FORECAST_TRAIN_WINDOW_DAYS = 540
 FORECAST_ROUTER = 'rules'          # deterministic event→symbol routing (no LLM calls); tagged onto Event/Forecast.router_source
