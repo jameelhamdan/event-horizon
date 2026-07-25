@@ -70,47 +70,50 @@ services:
           memory: 1g
     memswap_limit: 1g
 
-  # Steady NLP work — 3 workers. Each prefork child lazily loads its own copy
-  # of the local ML stack (MiniLM + FinBERT + MarianMT + NER + zero-shot
-  # deberta-v3/bge-m3 — measured ~1.1GB RSS warm with all loaded and exercised;
-  # the refine ensemble's second model pushes a busy child toward ~2GB), so RAM
-  # scales with --concurrency. Host CPU is an i5-11500: 6 physical cores / 12
-  # logical threads via hyperthreading — NOT 12 independent cores. HT gives
-  # limited benefit to a single process's AVX/matmul-bound BLAS threads (they
-  # contend for the same execution ports), but distinct worker *processes*
-  # exploit it better (one process's memory stall lets a sibling HW thread make
-  # progress). That's why --concurrency=3 (more independent processes, fewer
-  # threads each) is favored over --concurrency=2 here even though both request
-  # 12 total threads: 3 slots also means live 'analyze'/'annotate' traffic has
-  # two chances instead of one to land on a free slot instead of queuing behind
-  # bulk reprocessing on this same queue (no priority separation between them
-  # yet — see commit 1d2df6e). Keep --concurrency in sync with
-  # CELERY_QUEUE_WORKERS in api/settings/base.py.
-  worker-heavy:
+  # The old single 'heavy' queue carried 6 of 7 pipeline stages plus every
+  # historical/backfill payload task with zero priority separation, so live
+  # annotate work queued behind backfill/refine/tag indefinitely, and any
+  # process that ever touched a refine job permanently carried the full
+  # zero-shot ensemble (deberta-v3 + bge-m3, ~2GB) even when its next task
+  # needed no models at all. Split into 4 queues, one per model-footprint
+  # group, so a queue's containers are sized for exactly what runs on them and
+  # live traffic can never queue behind backfill/refine/tag. Host CPU is an
+  # i5-11500: 6 physical cores / 12 logical threads via hyperthreading — NOT
+  # 12 independent cores; distinct worker *processes* exploit HT better than
+  # one process's own threads (a memory stall in one lets a sibling HW thread
+  # make progress), which is why concurrency is spread across these 4
+  # services rather than stacked into fewer, fatter ones. Keep each
+  # --concurrency in sync with CELERY_QUEUE_WORKERS in api/settings/base.py.
+
+  # Live traffic only: analyze (full cloud-LLM) + annotate (on-prem NLP) for
+  # freshly-fetched articles. Loads MiniLM + NER + FinBERT + MarianMT +
+  # zero-shot primary (deberta-v3) — analyze's model use is a strict subset of
+  # annotate's. 2 concurrent slots so live throughput doesn't collapse to a
+  # single lane; isolated from backfill so a huge reprocess run can never
+  # delay it.
+  worker-heavy-live:
     <<: *api-build
     restart: always
-    # max-memory-per-child (KB) recycles a child once its own RSS crosses
-    # 2.4GB — over 2x the measured warm baseline, so normal operation never
-    # trips it — a tighter, per-process complement to max-tasks-per-child
-    # that catches a leak by memory instead of task count. This cap is a
-    # per-process characteristic (unrelated to how many siblings exist), so
-    # it's unchanged from the --concurrency=2 config. With --concurrency=3,
-    # worst-case steady-state active RSS is ~3 × 2.4GB = 7.2GB; the container
-    # cap below adds a 4th child's worth for recycle-overlap (an old child can
-    # briefly coexist with its just-forked replacement) plus headroom.
-    command: sh -c "celery -A app worker -Q heavy --concurrency=3 --pool=prefork -O fair --max-tasks-per-child=200 --max-memory-per-child=2400000 -n heavy@%h"
+    # max-memory-per-child (KB): ~1.1GB measured warm baseline for this model
+    # set; cap at 2x. Worst case 2 × 2.2GB = 4.4GB active; container cap below
+    # adds a 3rd child's worth for recycle-overlap plus headroom.
+    # max-tasks-per-child=500 (was 200 on the old shared queue): each recycle
+    # reloads MiniLM+NER+FinBERT+MarianMT+deberta-v3 from disk, a real cost
+    # (seconds) that was worth paying more often when this queue's containers
+    # were shared with unrelated work; now that heavy-live is dedicated to
+    # live traffic only, fewer reloads means more of its CPU budget goes to
+    # actual inference. max-memory-per-child is the separate, unchanged safety
+    # net for an actual leak.
+    command: sh -c "celery -A app worker -Q heavy-live --concurrency=2 --pool=prefork -O fair --max-tasks-per-child=500 --max-memory-per-child=2200000 -n heavy-live@%h"
     environment:
       # Celery's prefork pool forks per-task worker processes — safety default
       # in case anything ever loads an HF tokenizer in the parent (its background
       # thread pool can deadlock a forked child otherwise).
       - TOKENIZERS_PARALLELISM=false
       # PyTorch/BLAS default to using every visible (logical) core per process.
-      # With --concurrency=3 that's 3 processes each trying to claim all 12
-      # logical threads, fighting over them instead of splitting them. Cap each
-      # child at logical_threads / concurrency (4) so the trio covers the host
-      # exactly once instead of oversubscribing it ~3x.
-      - OMP_NUM_THREADS=4
-      - MKL_NUM_THREADS=4
+      # 3 threads/child × 2 concurrency = 6 of this queue's share of the host.
+      - OMP_NUM_THREADS=3
+      - MKL_NUM_THREADS=3
     depends_on:
       mongo:
         condition: service_started
@@ -120,18 +123,102 @@ services:
     volumes:
       - ./media_data:/app/media
       - ./forecast_models:/app/forecast_models
-    # 15g for 3 model children (~7.2GB worst-case steady active + one child's
-    # cap for recycle overlap = ~9.6GB) — the rest is leak/spike headroom. This
-    # is the only queue that runs continuously (annotate + refine) and the
-    # throughput bottleneck for the corpus reprocess, so it gets the largest
-    # slice of the host budget — see the accounting note above worker-bulk.
-    # memswap_limit == memory: no extra swap beyond the hard cap, so an overrun
-    # is killed immediately instead of swapping/thrashing the host unresponsive.
     deploy:
       resources:
         limits:
-          memory: 15g
-    memswap_limit: 15g
+          memory: 6g
+    memswap_limit: 6g
+
+  # Backfill/deferred annotate — same handler and model set as worker-heavy-live's
+  # annotate half (annotate_deferred_batch_task, backfill_day_chunk_task), kept
+  # on its own queue purely for throughput isolation so a large corpus reprocess
+  # or historical backfill can never delay live annotate.
+  worker-heavy-backfill:
+    <<: *api-build
+    restart: always
+    # max-tasks-per-child=500 (was 200) — same reload-cost reasoning as
+    # heavy-live: fewer child recycles means less time spent reloading models
+    # instead of doing backfill work. max-memory-per-child unchanged.
+    command: sh -c "celery -A app worker -Q heavy-backfill --concurrency=1 --pool=prefork -O fair --max-tasks-per-child=500 --max-memory-per-child=2200000 -n heavy-backfill@%h"
+    environment:
+      - TOKENIZERS_PARALLELISM=false
+      - OMP_NUM_THREADS=2
+      - MKL_NUM_THREADS=2
+    depends_on:
+      mongo:
+        condition: service_started
+      redis:
+        condition: service_started
+    env_file: .env.app
+    volumes:
+      - ./media_data:/app/media
+      - ./forecast_models:/app/forecast_models
+    deploy:
+      resources:
+        limits:
+          memory: 3g
+    memswap_limit: 3g
+
+  # Refine judge only (refine stage + heal_refine_batch_task) — MiniLM +
+  # zero-shot ensemble (deberta-v3 + bge-m3), never NER/FinBERT/MarianMT. Kept
+  # off the live/backfill queues so this ~2GB ensemble is never resident in a
+  # process that also needs to be free for cheap annotate work.
+  worker-heavy-refine:
+    <<: *api-build
+    restart: always
+    # ~2GB measured warm with both ensemble members loaded and exercised.
+    # max-tasks-per-child=500 (was 200) — same reload-cost reasoning as
+    # heavy-live/heavy-backfill above.
+    command: sh -c "celery -A app worker -Q heavy-refine --concurrency=1 --pool=prefork -O fair --max-tasks-per-child=500 --max-memory-per-child=2400000 -n heavy-refine@%h"
+    environment:
+      - TOKENIZERS_PARALLELISM=false
+      - OMP_NUM_THREADS=2
+      - MKL_NUM_THREADS=2
+    depends_on:
+      mongo:
+        condition: service_started
+      redis:
+        condition: service_started
+    env_file: .env.app
+    volumes:
+      - ./media_data:/app/media
+      - ./forecast_models:/app/forecast_models
+    deploy:
+      resources:
+        limits:
+          memory: 3g
+    memswap_limit: 3g
+
+  # Embedding-only work: aggregate + tag stages, plus every dispatcher that
+  # only ever fans out aggregate_history_window_task (aggregate_history_task,
+  # the debounced per-window aggregate trigger, reprocess_corpus_task's
+  # re-aggregate step, advance_priority_backfill_task's aggregate sweep) and
+  # aggregate_full_task. MiniLM only — never NER/FinBERT/MarianMT/zero-shot —
+  # so this is the cheapest queue by far.
+  worker-heavy-embed:
+    <<: *api-build
+    restart: always
+    # ~300-400MB measured warm with just MiniLM loaded; cap generous for the
+    # occasional full-corpus aggregate sweep.
+    command: sh -c "celery -A app worker -Q heavy-embed --concurrency=1 --pool=prefork -O fair --max-tasks-per-child=500 --max-memory-per-child=900000 -n heavy-embed@%h"
+    environment:
+      - TOKENIZERS_PARALLELISM=false
+      - OMP_NUM_THREADS=2
+      - MKL_NUM_THREADS=2
+    depends_on:
+      mongo:
+        condition: service_started
+      redis:
+        condition: service_started
+    env_file: .env.app
+    volumes:
+      - ./media_data:/app/media
+      - ./forecast_models:/app/forecast_models
+    deploy:
+      resources:
+        limits:
+          memory: 1.5g
+    memswap_limit: 1.5g
 
   # Fast I/O (fetchers, stream collectors, dispatchers) — 4 workers.
   worker-light:
@@ -153,7 +240,7 @@ services:
     memswap_limit: 1g
 
   # Long one-shot jobs (multi-year backfills, model training) — 1 worker, isolated
-  # so a hours-long job never blocks the live pipeline on the heavy queue.
+  # so a hours-long job never blocks the live pipeline on the heavy-* queues.
   worker-bulk:
     <<: *api-build
     restart: always
@@ -165,8 +252,8 @@ services:
       # train_forecast_model_task (LightGBM) is the one CPU-heavy job on this
       # queue; its n_jobs is capped in code (services/forecasting/model.py's
       # LGBM_N_JOBS) but numpy/pandas here would otherwise default to every
-      # visible core too. Capped so an overlap with worker-heavy's 3×4 (12
-      # logical threads, already fully claimed) doesn't oversubscribe the host.
+      # visible core too. Capped so an overlap with the heavy-* queues' 12
+      # logical threads (already fully claimed) doesn't oversubscribe the host.
       - OMP_NUM_THREADS=4
       - MKL_NUM_THREADS=4
     depends_on:
@@ -178,25 +265,26 @@ services:
       - ./forecast_models:/app/forecast_models
     # Single worker; jobs (backfills, LightGBM training) can spike, but this
     # queue is idle almost all the time — not the continuous live pipeline —
-    # so it gets a smaller slice than worker-heavy. An overrun is OOM-killed
-    # and retried: a contained, recoverable failure.
+    # so it gets a smaller slice than the heavy-* queues. An overrun is
+    # OOM-killed and retried: a contained, recoverable failure.
     #
     # Host memory budget (32GB total, dedicated box). Ollama is disabled (code
     # kept, not run) and no external llm-api shares this host, so nothing needs
     # to be reserved for either. Reserve 4g for the host OS/Docker daemon + the
     # api service (1g of that 4g); the remaining 28g goes to whatever actually
-    # benefits — overwhelmingly worker-heavy, the only continuously-running
-    # queue (annotate + refine) and the throughput bottleneck for corpus
-    # reprocess. Current sum:
-    #   reserved (system + api) 4g + worker-heavy 15g + worker-light 1g +
-    #   worker-bulk 2g + mongo 9g + redis 0.5g + flower 0.25g = 31.75g.
+    # benefits — overwhelmingly the heavy-* queues, the only continuously-running
+    # ones (live analyze/annotate + backfill + refine) and the throughput
+    # bottleneck for corpus reprocess. Current sum:
+    #   reserved (system + api) 4g + heavy-live 6g + heavy-backfill 3g +
+    #   heavy-refine 3g + heavy-embed 1.5g + worker-light 1g + worker-bulk 2g +
+    #   mongo 9g + redis 0.5g + flower 0.25g = 30.25g.
     # Every cap has memswap_limit == memory (no swap beyond the hard cap, clean
-    # OOM-kill instead of host-wide thrashing). worker-heavy's 15g is sized to
-    # its actual working set (see the note above that service), not maxed out
-    # for its own sake — memory was never the bottleneck here, CPU is (i5-11500,
-    # 6 cores / 12 threads), so throwing unused RAM at it wouldn't speed
-    # anything up. If a service needs more, trim another's cap first — the
-    # ~32g sum is the constraint, not any one line.
+    # OOM-kill instead of host-wide thrashing). The heavy-* caps are sized to
+    # their actual working sets (see the notes above each service), not maxed
+    # out for their own sake — memory was never the bottleneck here, CPU is
+    # (i5-11500, 6 cores / 12 threads), so throwing unused RAM at it wouldn't
+    # speed anything up. If a service needs more, trim another's cap first —
+    # the ~32g sum is the constraint, not any one line.
     deploy:
       resources:
         limits:

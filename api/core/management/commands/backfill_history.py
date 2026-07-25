@@ -170,7 +170,7 @@ class Command(BaseTaskCommand):
                 return
             from services.queue import enqueue
             # backfill_history_task is a pure dispatcher (fans out bounded per-day-chunk
-            # workers on the heavy queue) — cheap enough not to need job_timeout=-1.
+            # workers on the heavy-backfill queue) — cheap enough not to need job_timeout=-1.
             enqueue(
                 backfill_history_task,
                 start_date, end_date, source_code,

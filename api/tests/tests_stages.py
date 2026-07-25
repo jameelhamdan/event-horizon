@@ -32,8 +32,9 @@ def test_registry_pipeline_order():
 
 def test_registry_queues_valid():
     from services.stages import REGISTRY
+    valid = {'default', 'heavy-live', 'heavy-backfill', 'heavy-refine', 'heavy-embed', 'bulk'}
     for stage in REGISTRY.values():
-        assert stage.queue in ('default', 'heavy'), stage.name
+        assert stage.queue in valid, stage.name
 
 
 def test_registry_positive_chunking():

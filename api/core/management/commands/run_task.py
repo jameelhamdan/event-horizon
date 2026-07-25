@@ -7,8 +7,8 @@ params, and enqueues it on the right queue.
 Usage::
 
     python manage.py run_task <task_name> [key=value ...] \
-        [--queue default|heavy|bulk] [--require-flag SETTING_NAME] \
-        [--job-timeout SECONDS] [--sync]
+        [--queue default|heavy-live|heavy-backfill|heavy-refine|heavy-embed|bulk] \
+        [--require-flag SETTING_NAME] [--job-timeout SECONDS] [--sync]
 
 Examples::
 
@@ -56,8 +56,11 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument('task_name', help='Task function name, e.g. pipeline_tick_task')
         parser.add_argument('params', nargs='*', help='key=value task kwargs')
-        parser.add_argument('--queue', default=None, choices=['default', 'heavy', 'bulk'],
-                            help='Override the auto-selected queue')
+        parser.add_argument(
+            '--queue', default=None,
+            choices=['default', 'heavy-live', 'heavy-backfill', 'heavy-refine', 'heavy-embed', 'bulk'],
+            help='Override the auto-selected queue',
+        )
         parser.add_argument('--require-flag', default=None, help='Skip the run unless this settings flag is truthy')
         parser.add_argument('--job-timeout', type=int, default=None, help='Celery task time limit in seconds (-1 for no cap)')
         parser.add_argument('--sync', action='store_true', help='Run inline instead of enqueueing (debugging)')

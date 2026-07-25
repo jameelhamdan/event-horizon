@@ -165,7 +165,7 @@ def _build_zeroshot(names):
 
 # Two loaders so the high-volume annotate pass (single=True) loads ONLY the one
 # fast 92% model — never the heavier ensemble member — keeping its memory
-# footprint within the heavy-queue cap. The full ensemble loads lazily only when
+# footprint within the heavy-live queue's cap. The full ensemble loads lazily only when
 # the refine second opinion actually runs (classify_zeroshot averages members).
 # A 'health' verdict needs real disease / care-delivery context. Zero-shot
 # entailment fires 'health' on incidental health words — a company *named*
