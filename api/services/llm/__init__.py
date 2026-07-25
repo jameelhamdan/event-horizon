@@ -344,8 +344,8 @@ class _OllamaSlots:
     """Cross-worker cap on concurrent Ollama requests.
 
     Ollama here is CPU-only (OLLAMA_NUM_PARALLEL=1) and serves one generation at
-    a time, but worker-heavy's prefork processes can each fall back to it at
-    once. This bounds concurrency to ``size`` slots shared across all workers via
+    a time, but the heavy-* queues' prefork processes can each fall back to it
+    at once. This bounds concurrency to ``size`` slots shared across all workers via
     Redis (one key per slot, ``SET NX EX`` — self-healing: a crashed holder's
     slot frees when its TTL lapses). ``acquire()`` waits up to ``acquire_timeout``
     for a free slot, then returns None so the caller can *fast-reject* rather than

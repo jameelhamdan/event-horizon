@@ -388,7 +388,7 @@ OLLAMA_TIMEOUT_SECONDS = 20
 OLLAMA_TIMEOUTS = {'small': 15, 'medium': 25, 'large': 45}
 # The self-hosted Ollama box is CPU-only with OLLAMA_NUM_PARALLEL=1 /
 # OLLAMA_MAX_LOADED_MODELS=1 — it genuinely serves one generation at a time.
-# worker-heavy runs several prefork processes that can each fall back to Ollama
+# The heavy-* workers each run prefork processes that can fall back to Ollama
 # at once; without a cross-worker cap, N-1 of them block on Ollama's internal
 # queue and burn their full read timeout before getting a slot (the server logs
 # `aborting completion request due to client closing the connection`). This
@@ -445,9 +445,9 @@ _REDIS_URL = config('REDIS_URL', default='redis://localhost:6379/0')
 # cutting the cost of any future stuck job by 3x.
 _JOB_TIMEOUT = 600
 
-# Task queue names (default/heavy/bulk) are selected per-call via enqueue(queue=...)
-# and services.task_registry's HEAVY_TASKS/BULK_TASKS maps — no static
-# CELERY_TASK_ROUTES needed.
+# Task queue names (default/heavy-live/heavy-backfill/heavy-refine/heavy-embed/bulk)
+# are selected per-call via enqueue(queue=...) and services.task_registry's
+# HEAVY_TASK_QUEUES/BULK_TASKS maps — no static CELERY_TASK_ROUTES needed.
 CELERY_BROKER_URL = _REDIS_URL
 CELERY_RESULT_BACKEND = None  # core.models.TaskRun is the source of truth for task history/status
 # pickle (not Celery's JSON default) — task args include datetime objects
@@ -475,7 +475,10 @@ FLOWER_INTERNAL_URL = config('FLOWER_INTERNAL_URL', default='http://flower:5555'
 # training) so a job blocks there, not on the live 'heavy'/'default' pipeline queues.
 CELERY_QUEUE_TIME_LIMITS = {
     'default': _JOB_TIMEOUT,
-    'heavy': _JOB_TIMEOUT,
+    'heavy-live': _JOB_TIMEOUT,
+    'heavy-backfill': _JOB_TIMEOUT,
+    'heavy-refine': _JOB_TIMEOUT,
+    'heavy-embed': _JOB_TIMEOUT,
     'bulk': None,
 }
 
@@ -487,7 +490,11 @@ CELERY_QUEUE_TIME_LIMITS = {
 # should render instantly even when a queue's workers are down.
 CELERY_QUEUE_WORKERS = {
     'default': 4,
-    'heavy': 3,  # keep in sync with worker-heavy --concurrency in docker-compose.yml
+    # keep in sync with each worker-heavy-* --concurrency in docker-compose.yml
+    'heavy-live': 2,
+    'heavy-backfill': 1,
+    'heavy-refine': 1,
+    'heavy-embed': 1,
     'bulk': 1,
 }
 

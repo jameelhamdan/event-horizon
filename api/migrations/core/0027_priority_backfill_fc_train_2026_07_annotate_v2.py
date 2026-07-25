@@ -100,7 +100,10 @@ def tag_and_dispatch(apps, schema_editor):
     for i in range(0, len(selected_ids), 1000):
         Article.objects.filter(pk__in=selected_ids[i:i + 1000]).update(priority_backfill_batch=BATCH_TAG)
 
-    _dispatch_batches([str(i) for i in selected_ids], DISPATCH_BATCH_SIZE, annotate_deferred_batch_task, rehydrate=False)
+    _dispatch_batches(
+        [str(i) for i in selected_ids], DISPATCH_BATCH_SIZE, annotate_deferred_batch_task,
+        queue='heavy-backfill', rehydrate=False,
+    )
 
 
 def noop(apps, schema_editor):

@@ -68,8 +68,8 @@ npm run format       # Prettier
 ### Docker (full stack)
 
 ```bash
-docker compose up -d                    # start everything
-docker compose up -d api worker-heavy  # restart specific services
+docker compose up -d                              # start everything
+docker compose up -d api worker-heavy-live         # restart specific services
 ```
 
 ## Environment
@@ -148,10 +148,15 @@ api/                       PYTHONPATH root inside Docker (/app)
 
 Tasks are Celery tasks (`@shared_task`) in `services/tasks.py` and `newsletter/tasks.py` — calling one directly as a plain function still runs it synchronously. The `enqueue()` helper in `services/queue.py` wraps Celery (Redis broker); when `TASK_QUEUE_ENABLED=False` it calls the function directly instead of `apply_async()`.
 
-Three queues:
-- `default` — light I/O (fetch, stream collectors, stage dispatch) — 4 workers
-- `heavy` — NLP/LLM work (scoring, processing, clustering, topic matching, newsletters) — 3 workers (`celery -A app worker -Q heavy --concurrency=3`, 4 threads/process on the host's 12 logical threads — i5-11500, 6 cores/12 HT threads); ML models load lazily per job, no preloading. This is the only queue any transformer/embedding model (MiniLM, FinBERT, NER, MarianMT, zero-shot NLI — `deberta-v3-base-zeroshot-v2.0` primary + `bge-m3-zeroshot-v2.0` in the refine ensemble) is allowed to load — its container memory cap is sized for that; `bulk`'s is not. The high-volume annotate pass loads only the single primary zeroshot model; the second ensemble member loads lazily when refine actually runs.
-- `bulk` — long one-shot jobs and pure dispatchers, 1 worker. Two different shapes share this queue: (1) jobs with no NLP-model footprint that run to completion here (price backfills, LightGBM training/inference) — genuinely long-running but never touch the model stack above, so they're safe at `bulk`'s tighter memory cap; (2) pure dispatchers that select records and fan work out to `heavy` rather than processing inline — the historical-article backfill dispatcher (per-day-chunk fetch/save/annotate runs on `heavy`, bounded to ~10min per chunk), the historical-aggregate dispatcher (per-window clustering/tagging runs on `heavy`), and `reprocess_corpus_task` (the single re-processing walker — walks a range week by week, default the whole corpus, and re-dispatches the on-prem annotate pass to `heavy` for the rows named by `scope`: `deferred` = never-annotated backfill, `unfinished` = anything stuck at `fetched`/`refine` plus a refine+re-aggregate pass, `everything` = all rows incl. terminal `annotated`/`refined` to roll out a classifier/taxonomy change; optional `rehydrate=True` re-fetches bodies first, `deferred` honours `limit`; a manual repair tool, no cron entry, driven by the dashboard's "Re-process articles" card or `manage.py run_task reprocess_corpus_task scope=deferred --sync`). Any new `bulk` task that would load one of those NLP models belongs in category (2), not (1).
+Six queues. The four `heavy-*` queues replace what used to be a single `heavy` queue — split by model footprint so a queue's containers are sized for exactly what runs on them, and so live traffic can never queue behind backfill/refine/tag (see commit history around 2026-07-25 for the split rationale — the old single queue carried 6 of 7 pipeline stages plus every backfill payload task with no priority separation, and any process that ever touched a refine job permanently carried the ~2GB zero-shot ensemble even when its next task needed no models at all):
+- `default` — light I/O (fetch, stream collectors, stage dispatch, `route`) — 4 workers
+- `heavy-live` — live traffic only: `analyze` + `annotate` pipeline stages. Loads MiniLM + NER + FinBERT + MarianMT + zero-shot primary (`deberta-v3-base-zeroshot-v2.0`) — `analyze`'s model use is a strict subset of `annotate`'s. 2 workers (`celery -A app worker -Q heavy-live --concurrency=2`, 3 threads/process).
+- `heavy-backfill` — backfill/deferred annotate (`annotate_deferred_batch_task`, `backfill_day_chunk_task`) — same handler and model set as `heavy-live`'s annotate half, isolated purely for throughput so a large reprocess/backfill run can't delay live annotate. 1 worker, 2 threads/process.
+- `heavy-refine` — the `refine` pipeline stage + `heal_refine_batch_task`. Loads MiniLM + the full zero-shot ensemble (`deberta-v3-base-zeroshot-v2.0` + `bge-m3-zeroshot-v2.0`) — never NER/FinBERT/MarianMT. 1 worker, 2 threads/process.
+- `heavy-embed` — the `aggregate` + `tag` pipeline stages, plus every dispatcher that only ever fans out `aggregate_history_window_task` (`aggregate_history_task`, the debounced per-window aggregate trigger in `services/workflow/events.py`, `reprocess_corpus_task`'s re-aggregate step, `advance_priority_backfill_task`'s aggregate sweep) and `aggregate_full_task`. MiniLM only — the cheapest queue by far. 1 worker, 2 threads/process.
+- `bulk` — long one-shot jobs and pure dispatchers, 1 worker. Two different shapes share this queue: (1) jobs with no NLP-model footprint that run to completion here (price backfills, LightGBM training/inference) — genuinely long-running but never touch any `heavy-*` model stack, so they're safe at `bulk`'s tighter memory cap; (2) pure dispatchers that select records and fan work out to the appropriate `heavy-*` queue rather than processing inline — the historical-article backfill dispatcher (per-day-chunk fetch/save/annotate runs on `heavy-backfill`, bounded to ~10min per chunk), the historical-aggregate dispatcher (per-window clustering/tagging runs on `heavy-embed`), and `reprocess_corpus_task` (the single re-processing walker — walks a range week by week, default the whole corpus, and re-dispatches the on-prem annotate pass to `heavy-backfill`/refine judge to `heavy-refine` for the rows named by `scope`: `deferred` = never-annotated backfill, `unfinished` = anything stuck at `fetched`/`refine` plus a refine+re-aggregate pass, `everything` = all rows incl. terminal `annotated`/`refined` to roll out a classifier/taxonomy change; optional `rehydrate=True` re-fetches bodies first, `deferred` honours `limit`; a manual repair tool, no cron entry, driven by the dashboard's "Re-process articles" card or `manage.py run_task reprocess_corpus_task scope=deferred --sync`). Any new `bulk` task that would load one of the `heavy-*` NLP models belongs in category (2), not (1).
+
+`services/task_registry.py`'s `HEAVY_TASK_QUEUES` maps each non-stage NLP/LLM task to its queue (`refresh_topics_task`/`discover_topics_task`/`generate_newsletter_task`/`aggregate_full_task` → `heavy-embed`); `queue_for_task()` is what `manage.py run_task` and the dashboard's one-click triggers both read, so a task can't drift onto a different queue in one caller and not the other.
 
 **The pipeline is a stage registry, not a set of per-step tasks.** `services/stages.py` declares each pull-based stage (fetch → {analyze | annotate → refine} → aggregate → tag → route) with its selection predicate, handler, chunk size, queue, and cadence. `analyze` and `annotate` both consume `stage='fetched'` articles but partition disjointly — `analyze` claims only articles fetched within `LIVE_ANALYZE_FRESHNESS_HOURS`, `annotate` claims everything else (backfill-tagged, or aged out of that window) — so an article always lands in exactly one, never both, and never neither. `Article.stage` (`fetched → annotated | refine → refined`) is the stored pipeline-position field the predicates filter on; `analyze` and `annotate` both terminate confident output at `'annotated'`. Geocoding is not a stage — it runs inline in `analyze`/`annotate` (a local `geonamescache` lookup in `services/processing/geocode.py`). Exactly two Celery tasks execute all of them:
 - `pipeline_tick_task` (cron, every 10 min) — dispatches every enabled stage that is due and has pending work
@@ -167,46 +172,46 @@ Manual/CLI entry points (`manage.py fetch_data`, `manage.py process_articles`) s
 
 ```
 pipeline_tick_task (every 10m) — dispatches due stages from services/stages.py:
-  fetch     (10m, default)  — per-source cursor (Source.last_fetched_at), RSS + title dedup
-  analyze   (3h, heavy)     — chunks of 8; full cloud-LLM analysis (analyzer.py via
-                              LLM_ROUTES['analyzer_lite']) for articles fetched within
-                              LIVE_ANALYZE_FRESHNESS_HOURS (6h) — live traffic only,
-                              gated by LIVE_LLM_ENABLED. Same output fields as annotate
-                              (category/sub/geo/intensity/EN summary) plus local
-                              VADER/FinBERT/MarianMT/importance, unchanged. Terminal on
-                              success (stage='annotated' — same value annotate uses, so
-                              nothing downstream cares which analyzer produced it). A
-                              failed/skipped analysis leaves stage='fetched'; anything
-                              that ages past the freshness window falls through to
-                              annotate below instead of being stranded.
-  annotate  (30m, heavy)    — chunks of 8; 100% on-prem NLP (annotator.py):
-                              zero-shot NLI category classification (primary, one
-                              fast model) + prototype-cosine sub-category within it
-                              (+ entailment confidence),
-                              NER→gazetteer geo, rule intensity, importance
-                              (rules base + weights/corroboration/floors), VADER,
-                              FinBERT, extractive EN summary, MarianMT AR (non-lite)
-                              — handles all historical/backfill volume (cheap, no rate
-                              limits) plus any live article analyze didn't reach in time
-                              — advances Article.stage → 'annotated' (confident)
-                                or 'refine' (low-confidence, queued for the judge)
-                              — a failed annotation leaves stage='fetched' so the
-                                stage retries it (no separate repair stage)
-  refine    (60m, heavy)    — second-opinion judge over stage='refine' articles —
-                              i.e. historical/backfill articles annotate flagged
-                              low-confidence; live articles never reach this stage
-                              (refiner.py; provider = REFINE_PROVIDER: zeroshot
-                              default / ollama JSON-schema / cloud LLM / off)
-                              — re-judges category/sub/geo/intensity; stage →
-                                'refined' + refined_on; failed verdicts retry
-  aggregate (30m, heavy)    — singleton: cluster + upsert Events, routes inline;
-                              trailing AGGREGATE_LIVE_WINDOW_HOURS (72h) per tick.
-                              Repair safety net only, not the primary path new
-                              events appear through — see the trigger note below.
-  tag       (60m, heavy)    — EmbeddingTopicMatcher chunks of 10 (local — no LLM)
-  route     (6h, heavy)     — repair only: events that missed inline routing
-aggregate_full_task (daily 01:00) — full 168h aggregate sweep, so multi-day events
-  that age past the live 72h window still re-aggregate
+  fetch     (10m, default)        — per-source cursor (Source.last_fetched_at), RSS + title dedup
+  analyze   (3h, heavy-live)      — chunks of 8; full cloud-LLM analysis (analyzer.py via
+                                    LLM_ROUTES['analyzer_lite']) for articles fetched within
+                                    LIVE_ANALYZE_FRESHNESS_HOURS (6h) — live traffic only,
+                                    gated by LIVE_LLM_ENABLED. Same output fields as annotate
+                                    (category/sub/geo/intensity/EN summary) plus local
+                                    VADER/FinBERT/MarianMT/importance, unchanged. Terminal on
+                                    success (stage='annotated' — same value annotate uses, so
+                                    nothing downstream cares which analyzer produced it). A
+                                    failed/skipped analysis leaves stage='fetched'; anything
+                                    that ages past the freshness window falls through to
+                                    annotate below instead of being stranded.
+  annotate  (30m, heavy-live)     — chunks of 16; 100% on-prem NLP (annotator.py):
+                                    zero-shot NLI category classification (primary, one
+                                    fast model) + prototype-cosine sub-category within it
+                                    (+ entailment confidence),
+                                    NER→gazetteer geo, rule intensity, importance
+                                    (rules base + weights/corroboration/floors), VADER,
+                                    FinBERT, extractive EN summary, MarianMT AR (non-lite)
+                                    — handles all historical/backfill volume (cheap, no rate
+                                    limits) plus any live article analyze didn't reach in time
+                                    — advances Article.stage → 'annotated' (confident)
+                                      or 'refine' (low-confidence, queued for the judge)
+                                    — a failed annotation leaves stage='fetched' so the
+                                      stage retries it (no separate repair stage)
+  refine    (60m, heavy-refine)   — second-opinion judge over stage='refine' articles —
+                                    i.e. historical/backfill articles annotate flagged
+                                    low-confidence; live articles never reach this stage
+                                    (refiner.py; provider = REFINE_PROVIDER: zeroshot
+                                    default / ollama JSON-schema / cloud LLM / off)
+                                    — re-judges category/sub/geo/intensity; stage →
+                                      'refined' + refined_on; failed verdicts retry
+  aggregate (30m, heavy-embed)    — singleton: cluster + upsert Events, routes inline;
+                                    trailing AGGREGATE_LIVE_WINDOW_HOURS (72h) per tick.
+                                    Repair safety net only, not the primary path new
+                                    events appear through — see the trigger note below.
+  tag       (60m, heavy-embed)    — EmbeddingTopicMatcher chunks of 10 (local — no LLM)
+  route     (6h, default)         — repair only: events that missed inline routing
+aggregate_full_task (daily 01:00, heavy-embed) — full 168h aggregate sweep, so multi-day
+  events that age past the live 72h window still re-aggregate
 discover_topics_task (daily 05:00, LLM)
 refresh_topics_task (daily 04:00, WikipediaCurrentEventsAdapter + LLM enrichment)
 generate_newsletter_task (daily 06:00, LLM)

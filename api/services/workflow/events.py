@@ -23,11 +23,10 @@ AGGREGATE_TRIGGER_DEBOUNCE_SECONDS = 90
 # window, so a single batch can touch many different CLUSTER_DATE_WINDOW_DAYS
 # windows, and a given window's articles can trickle in minutes apart across
 # the whole run. A 90s debounce would repeatedly lapse and re-fire a full
-# re-embed+cluster for the same window many times over, competing with
-# annotate/refine for the same 3 heavy workers — the exact contention this
-# trigger exists to avoid. Backfill doesn't need sub-minute propagation
-# anyway (there's no live map latency to protect), so trade latency for far
-# fewer redundant dispatches.
+# re-embed+cluster for the same window many times over on heavy-embed — wasted
+# work this trigger exists to avoid. Backfill doesn't need sub-minute
+# propagation anyway (there's no live map latency to protect), so trade
+# latency for far fewer redundant dispatches.
 AGGREGATE_TRIGGER_DEBOUNCE_BACKFILL_SECONDS = 900
 
 
@@ -140,7 +139,7 @@ def _schedule_aggregate_windows(article_ids: list) -> int:
         w_end_dt = w_start_dt + timedelta(days=CLUSTER_DATE_WINDOW_DAYS)
         enqueue(
             aggregate_history_window_task, w_start_dt, w_end_dt, True,
-            queue='heavy', countdown=debounce,
+            queue='heavy-embed', countdown=debounce,
         )
         scheduled += 1
 

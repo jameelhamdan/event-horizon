@@ -51,7 +51,7 @@ Two trade-offs from that chunking, accepted deliberately rather than solved:
   - Per-article body-fetch parallelism (previously one Celery job per
     article, fanned out across worker-light) is now inline within each day
     window's fetch — parallelism instead comes from many day-window tasks
-    running concurrently across the heavy queue.
+    running concurrently across the heavy-backfill queue.
 
 Source timeout handling: a source that times out (robots.txt, sitemap, or
 article-body fetch) is blocklisted for _SOURCE_BLOCK_TTL_SECONDS via the
@@ -123,7 +123,7 @@ def _block_source(source_code: str, reason: str, ttl: int = _SOURCE_BLOCK_TTL_SE
 # see fetch_and_save_day's outcome logic); the threshold is sized so a
 # weekday-only or low-volume publisher's legitimate quiet stretch (weekend +
 # holidays) doesn't trip it — day-chunks also execute out of order across
-# concurrent heavy workers, so "consecutive" is approximate.
+# concurrent heavy-backfill workers, so "consecutive" is approximate.
 _EMPTY_STREAK_THRESHOLD = 8
 # Long enough to span a bulk backfill's full dispatch window (all chunks for a
 # multi-month range are enqueued immediately, so this can't just be the 30min

@@ -13,7 +13,8 @@ class Command(BaseTaskCommand):
 
         if kwargs['background']:
             from services.queue import enqueue
-            enqueue(run_forecast_task, queue='heavy')
+            from services.task_registry import queue_for_task
+            enqueue(run_forecast_task, queue=queue_for_task('run_forecast_task'))
             self.stdout.write(self.style.SUCCESS('Enqueued run_forecast_task'))
             return
 

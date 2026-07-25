@@ -21,9 +21,9 @@ from .features import feature_columns
 # LightGBM defaults n_jobs to every visible CPU. This task runs on the `bulk`
 # queue (services/task_registry.py), whose container has no OMP_NUM_THREADS/
 # MKL_NUM_THREADS cap (docker-compose.yml worker-bulk) — left uncapped,
-# training would compete for the same 12 logical threads `worker-heavy`'s
-# 3 processes already fully claim (docker-compose.yml worker-heavy), the same
-# oversubscription pathology commit 1d2df6e fixed for worker-heavy alone.
+# training would compete for the same 12 logical threads the heavy-* queues'
+# processes already fully claim between them (docker-compose.yml), the same
+# oversubscription pathology commit 1d2df6e fixed for the old single heavy queue.
 # 4 matches worker-bulk's OMP_NUM_THREADS/MKL_NUM_THREADS env caps.
 LGBM_N_JOBS = 4
 

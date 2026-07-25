@@ -14,15 +14,18 @@ logger = logging.getLogger(__name__)
 def _enqueue_stage_for_selected(modeladmin, request, queryset, stage: str, noun: str, verb: str) -> None:
     """Shared body of the admin's "re-run this pipeline stage on the selected
     rows" actions (reannotate/rerefine on Article, retag/reroute on Event):
-    collect ids, dispatch run_stage_chunk_task on the heavy queue, report the
-    count. *stage* is a services/stages.py registry name; *noun*/*verb* only
-    change the user-facing message.
+    collect ids, dispatch run_stage_chunk_task on that stage's own queue
+    (services/stages.py — the same registry the pipeline dispatcher uses, so
+    this can't drift onto a different queue), report the count. *stage* is a
+    services/stages.py registry name; *noun*/*verb* only change the
+    user-facing message.
     """
     from services.queue import enqueue
+    from services.stages import REGISTRY
     from services.tasks import run_stage_chunk_task
     ids = [obj.pk for obj in queryset]
     if ids:
-        enqueue(run_stage_chunk_task, stage, ids, queue="heavy")
+        enqueue(run_stage_chunk_task, stage, ids, queue=REGISTRY[stage].queue)
     modeladmin.message_user(request, f"{verb} enqueued for {len(ids)} {noun}(s).", messages.SUCCESS)
 
 
@@ -182,7 +185,7 @@ class SourceAdmin(ImportExportModelAdmin):
         days = (end_date - start_date).days
 
         # backfill_history_task is a pure dispatcher (fans out bounded per-day-chunk
-        # workers on the heavy queue) — cheap enough not to need job_timeout=-1.
+        # workers on the heavy-backfill queue) — cheap enough not to need job_timeout=-1.
         enqueue(
             backfill_history_task,
             start_date,

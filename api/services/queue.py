@@ -33,7 +33,9 @@ def _task_name(func) -> str:
 def enqueue(func, *args, queue: str = 'default', job_timeout: int | None = None, countdown: int = 0, **kwargs):
     """Enqueue func as a Celery task, or call it synchronously when TASK_QUEUE_ENABLED=False.
 
-    queue selects 'default' (light I/O), 'heavy' (NLP/LLM), or 'bulk' (one-shot).
+    queue selects 'default' (light I/O), one of the four heavy-* queues split
+    by model footprint (heavy-live/heavy-backfill/heavy-refine/heavy-embed —
+    see services/stages.py and services/task_registry.py), or 'bulk' (one-shot).
     job_timeout overrides the queue's CELERY_QUEUE_TIME_LIMITS default; pass -1 for no cap.
     countdown delays delivery by N seconds (Celery ETA) — used to debounce a burst of
     triggers into one job (see services.workflow.events.trigger_aggregate_for_articles);

@@ -34,7 +34,7 @@ logger = logging.getLogger(__name__)
 EVENT_STAGE_WINDOW_HOURS = 168
 # Claim lease for the annotate/analyze stages — an article claimed by a
 # dispatch is not re-dispatched until this expires (protects against a
-# backlogged heavy queue). Name kept from the old 'process' stage to match
+# backlogged heavy-live queue). Name kept from the old 'process' stage to match
 # Article.process_queued_at.
 PROCESS_CLAIM_TTL_HOURS = 6
 # How recently an article must have been fetched to be eligible for the
@@ -280,7 +280,7 @@ class Stage:
     name: str                 # registry key; also TaskRun arg + dashboard action value
     label: str                # human-readable dashboard label
     model: str                # 'source' | 'article' | 'event' — display only
-    queue: str                # 'default' | 'heavy'
+    queue: str                # 'default' | 'heavy-live' | 'heavy-backfill' | 'heavy-refine' | 'heavy-embed'
     chunk_size: int           # records per run_stage_chunk_task job
     limit: int                # max records dispatched per tick
     every_minutes: int        # min interval between dispatches for this stage
@@ -321,7 +321,7 @@ REGISTRY: dict[str, Stage] = {s.name: s for s in [
         # produced it). Anything this stage doesn't reach in time falls
         # through to 'annotate' below — see _annotate_ids.
         name='analyze', label='Live-fetched — awaiting full LLM analysis', model='article',
-        queue='heavy', chunk_size=8, limit=500, every_minutes=180,
+        queue='heavy-live', chunk_size=8, limit=500, every_minutes=180,
         handler=_analyze_handler, pending_ids=_analyze_ids,
         pending_count=_count(_analyze_pending), pending_qs=_analyze_pending,
         claim=_annotate_claim, release=_annotate_release,
@@ -338,7 +338,7 @@ REGISTRY: dict[str, Stage] = {s.name: s for s in [
         # judge below. Handles all historical/backfill volume (cheap, no rate
         # limits) plus any live article 'analyze' didn't reach in time.
         name='annotate', label='Fetched — awaiting annotation', model='article',
-        queue='heavy', chunk_size=8, limit=500, every_minutes=30,
+        queue='heavy-live', chunk_size=16, limit=500, every_minutes=30,
         handler=_annotate_handler, pending_ids=_annotate_ids,
         pending_count=_count(_annotate_pending), pending_qs=_annotate_pending,
         claim=_annotate_claim, release=_annotate_release,
@@ -353,7 +353,7 @@ REGISTRY: dict[str, Stage] = {s.name: s for s in [
         # the handler re-chunks internally to the provider's capacity
         # (zeroshot 16 / cloud 8 / ollama 1).
         name='refine', label='Low-confidence — awaiting judge', model='article',
-        queue='heavy', chunk_size=16, limit=500, every_minutes=60,
+        queue='heavy-refine', chunk_size=16, limit=500, every_minutes=60,
         handler=_refine_handler, pending_ids=_refine_ids,
         pending_count=_count(_refine_pending), pending_qs=_refine_pending,
         enabled=_refine_enabled,
@@ -362,20 +362,20 @@ REGISTRY: dict[str, Stage] = {s.name: s for s in [
     ),
     Stage(
         name='aggregate', label='Aggregate articles into events', model='event',
-        queue='heavy', chunk_size=1, limit=1, every_minutes=30,
+        queue='heavy-embed', chunk_size=1, limit=1, every_minutes=30,
         handler=_aggregate_handler,     # singleton — pending_ids=None
         job_timeout=3600,               # bounded: covers a full 168h window with margin
     ),
     Stage(
         name='tag', label='Untagged / keyword-fallback events', model='event',
-        queue='heavy', chunk_size=10, limit=500, every_minutes=60,
+        queue='heavy-embed', chunk_size=10, limit=500, every_minutes=60,
         handler=_tag_handler, pending_ids=_tag_pending_ids,
         pending_count=_tag_pending_count, pending_qs=_tag_pending_qs,
         error_stage_key='tag',
     ),
     Stage(
         name='route', label='Unrouted events (repair)', model='event',
-        queue='heavy', chunk_size=10, limit=500, every_minutes=360,
+        queue='default', chunk_size=10, limit=500, every_minutes=360,
         handler=_route_handler, pending_ids=_route_ids,
         pending_count=_count(_route_pending), pending_qs=_route_pending,
         enabled=_forecast_enabled,

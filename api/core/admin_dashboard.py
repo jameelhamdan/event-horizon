@@ -255,7 +255,7 @@ def _handle_reprocess_corpus(request):
     period = _period_phrase(start_date, end_date, ' across the whole corpus')
     extra = ' + rehydrate' if rehydrate else ''
     _ok(request, f'Re-processing dispatched: annotate {_REPROCESS_SCOPE_LABELS[scope]}{period}{extra} — '
-                  'walks onto the heavy queue and returns immediately. Watch Article states below; safe to re-run.')
+                  'walks onto heavy-backfill/heavy-refine and returns immediately. Watch Article states below; safe to re-run.')
 
 
 def _handle_run_stream(request):
@@ -397,11 +397,14 @@ def _flower_status():
 
 
 # Friendly label for each queue — mirrors the worker-type split documented in
-# CLAUDE.md (default = light I/O, heavy = NLP/LLM model stack, bulk = long
-# one-shot jobs + pure dispatchers).
+# CLAUDE.md (default = light I/O, the four heavy-* queues split the NLP/LLM
+# model stack by footprint, bulk = long one-shot jobs + pure dispatchers).
 _QUEUE_LABELS = {
-    'default': 'default — light I/O (fetch, stream collectors, stage dispatch)',
-    'heavy': 'heavy — NLP/LLM (annotate/refine/aggregate/tag)',
+    'default': 'default — light I/O (fetch, stream collectors, stage dispatch, route)',
+    'heavy-live': 'heavy-live — live analyze/annotate (full local NLP stack)',
+    'heavy-backfill': 'heavy-backfill — backfill/deferred annotate (same stack, isolated from live)',
+    'heavy-refine': 'heavy-refine — refine judge (MiniLM + zeroshot ensemble)',
+    'heavy-embed': 'heavy-embed — aggregate/tag + embedding-only dispatchers (MiniLM only)',
     'bulk': 'bulk — long jobs + dispatchers (backfills, reprocess, forecast)',
 }
 

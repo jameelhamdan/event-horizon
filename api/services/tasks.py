@@ -61,11 +61,11 @@ BOOTSTRAP_ARTICLE_YEARS = 1
 # One backfill_day_chunk_task covers one day × this many sources. Sized so the
 # worst case (sitemap discovery for each source + body-fetch + NLP processing
 # for up to BACKFILL_CHUNK_SIZE × top_n articles) stays comfortably inside the
-# heavy queue's existing 600s/10min default time limit (CELERY_QUEUE_TIME_LIMITS)
-# — no per-call job_timeout override needed. BACKFILL_CHUNK_DEADLINE_SECONDS is
-# a wall-clock cutoff passed into HistoricalBackfillService well inside that hard
-# limit, so the task can exit cleanly with partial results instead of relying
-# solely on Celery's SIGKILL.
+# heavy-backfill queue's existing 600s/10min default time limit
+# (CELERY_QUEUE_TIME_LIMITS) — no per-call job_timeout override needed.
+# BACKFILL_CHUNK_DEADLINE_SECONDS is a wall-clock cutoff passed into
+# HistoricalBackfillService well inside that hard limit, so the task can exit
+# cleanly with partial results instead of relying solely on Celery's SIGKILL.
 BACKFILL_CHUNK_SIZE = 3
 BACKFILL_CHUNK_DEADLINE_SECONDS = 480
 # Backfill resume checkpoints (Redis SET) expire after this long — an abandoned
@@ -148,9 +148,9 @@ def bootstrap_initial_data_task(force: bool = False) -> int:
         enqueue_bulk(run_forecast_task)
     # Surface the backfilled range as Events (the live aggregate stage's 168h
     # lookback can never reach it). Bulk is a 1-worker FIFO queue, so this runs
-    # after the price backfill + forecast training above — by then the heavy
-    # queue has usually drained the backfill day-chunks. Best-effort ordering
-    # only (bulk can't await heavy): aggregate_history_task is idempotent, so
+    # after the price backfill + forecast training above — by then heavy-backfill
+    # has usually drained the backfill day-chunks. Best-effort ordering only
+    # (bulk can't await heavy-backfill): aggregate_history_task is idempotent, so
     # any articles processed after it ran are picked up by re-running it
     # (manage.py run_task aggregate_history_task start_date=... end_date=...).
     enqueue_bulk(aggregate_history_task, start, now)
@@ -397,7 +397,7 @@ def backfill_history_task(
     [start_date, end_date) across one or all enabled RSS sources, and enqueue
     one backfill_day_chunk_task per pair. Does no fetching/saving/processing
     itself — see services/data/historical.py's module docstring for why that
-    work is chunked onto bounded heavy-queue workers instead.
+    work is chunked onto bounded heavy-backfill workers instead.
 
     ``start_date`` / ``end_date`` accept either ``datetime`` objects or
     ``YYYY-MM-DD`` strings (the latter so the task is trivially enqueueable).
@@ -497,7 +497,7 @@ def backfill_history_task(
             result = enqueue(
                 backfill_day_chunk_task, day_start, day_end, chunk, top_n, dry_run,
                 checkpoint_key, delay_seconds,
-                queue='heavy',
+                queue='heavy-backfill',
             )
             dispatched += 1
             if progress is not None and isinstance(result, dict):
@@ -523,7 +523,7 @@ def aggregate_history_task(
     [start_date, end_date) (services.workflow.events.iter_aggregate_windows)
     and enqueue one aggregate_history_window_task per window. Does no
     clustering/tagging itself — that's NLP work (embedding models) and
-    belongs on the heavy queue, not this bulk-queue orchestrator.
+    belongs on the heavy-embed queue, not this bulk-queue orchestrator.
 
     The live 'aggregate' stage only looks back EVENT_STAGE_WINDOW_HOURS (168h),
     so articles saved by backfill_history_task would otherwise never form
@@ -543,7 +543,7 @@ def aggregate_history_task(
     windows = 0
     for w_start, w_end in iter_aggregate_windows(start_date, end_date, window_days=window_days):
         windows += 1
-        enqueue(aggregate_history_window_task, w_start, w_end, tag, queue='heavy')
+        enqueue(aggregate_history_window_task, w_start, w_end, tag, queue='heavy-embed')
 
     logger.info('aggregate_history_task dispatched %d window(s)', windows)
     return {'windows': windows, 'windows_dispatched': windows}
@@ -554,8 +554,8 @@ def aggregate_history_window_task(w_start: datetime, w_end: datetime, tag: bool 
     """Worker half of the historical-aggregate dispatcher: cluster one window's
     articles into Events (services.workflow.aggregate_events — same function
     and upsert semantics the live 'aggregate' stage uses) and topic-tag
-    whatever it created/updated. Runs on the heavy queue, same as the live
-    aggregate/tag stages, since both load embedding models.
+    whatever it created/updated. Runs on the heavy-embed queue, same as the
+    live aggregate/tag stages, since all three only load embedding models.
 
     Returns {'created', 'updated', 'tagged'}.
     """
@@ -600,7 +600,7 @@ def backfill_day_chunk_task(
     annotate one day window across a small chunk of sources — the same on-prem
     NLP annotation pass the live annotate stage uses (importance included).
 
-    Relies on the heavy queue's default ~10min time limit (no per-call
+    Relies on the heavy-backfill queue's default ~10min time limit (no per-call
     job_timeout override) plus an internal wall-clock deadline
     (BACKFILL_CHUNK_DEADLINE_SECONDS, threaded into HistoricalBackfillService)
     so it exits cleanly with partial results instead of only relying on
@@ -666,15 +666,15 @@ def backfill_day_chunk_task(
     }
 
 
-def _dispatch_batches(ids: list, batch_size: int, task, **task_kwargs) -> int:
-    """Enqueue *task* on the heavy queue once per batch_size-sized slice of
-    ids. Extra keyword args are forwarded to each task invocation. Returns the
-    number of batches dispatched — the shared shape behind every per-batch
-    dispatcher in this module (annotate_deferred, healing)."""
+def _dispatch_batches(ids: list, batch_size: int, task, queue: str, **task_kwargs) -> int:
+    """Enqueue *task* on *queue* once per batch_size-sized slice of ids. Extra
+    keyword args are forwarded to each task invocation. Returns the number of
+    batches dispatched — the shared shape behind every per-batch dispatcher in
+    this module (annotate_deferred, healing)."""
     from services.queue import enqueue
     batches = 0
     for i in range(0, len(ids), batch_size):
-        enqueue(task, ids[i:i + batch_size], queue='heavy', **task_kwargs)
+        enqueue(task, ids[i:i + batch_size], queue=queue, **task_kwargs)
         batches += 1
     return batches
 
@@ -685,8 +685,8 @@ def annotate_deferred_batch_task(ids: list, rehydrate: bool = False) -> dict:
     the batch's bodies through the current extractor (``rehydrate=True``), then
     run the on-prem annotate pass (services.processing.annotator, same as the
     live annotate stage) over one batch, then clear annotation_deferred. Runs
-    on the heavy queue, same as the live annotate/analyze stages, since it
-    loads the same model stack.
+    on the heavy-backfill queue — isolated from heavy-live so this can't delay
+    live annotate/analyze traffic, even though it loads the same model stack.
 
     Self-healing: any id already at a terminal stage (annotated/refined) and
     already stamped with the current settings.ANNOTATOR_VERSION is skipped
@@ -727,7 +727,7 @@ def heal_refine_batch_task(ids: list) -> int:
     """Worker half of reprocess_corpus_task's refine repair (scope='unfinished'):
     run the configured refine judge (services.processing.refiner, same as the
     live refine stage) over one batch of still-'refine'-stage articles. Runs on
-    the heavy queue."""
+    the heavy-refine queue."""
     from services.workflow.articles import refine_articles
     return refine_articles(ids=ids)
 
@@ -743,8 +743,8 @@ def reprocess_corpus_task(
 ) -> dict:
     """The one dispatcher behind the dashboard's "Re-process articles" card:
     walk a range week by week (default: the whole corpus, earliest article →
-    now) and re-dispatch the on-prem annotate pass to the heavy queue for the
-    articles named by ``scope``. The three scopes are the same operation over a
+    now) and re-dispatch the on-prem annotate pass to the heavy-backfill queue
+    for the articles named by ``scope``. The three scopes are the same operation over a
     different row set, so they share one task:
 
       * ``'deferred'``   — never-annotated backfill only (annotation_deferred=True,
@@ -762,16 +762,17 @@ def reprocess_corpus_task(
     or neither, filtered on ``published_on``), optional ``source_code`` filter,
     ``rehydrate`` (re-fetch each body through the current extractor before
     annotating — adds live HTTP), and an optional global ``limit`` on articles
-    dispatched for annotation. Orchestrator-only (bulk queue); all NLP/
-    aggregation runs on heavy, reusing annotate_deferred_batch_task (whose
-    annotation_deferred clear is a harmless no-op on already-processed rows) and
-    heal_refine_batch_task.
+    dispatched for annotation. Orchestrator-only (bulk queue); annotate work
+    runs on heavy-backfill (reusing annotate_deferred_batch_task, whose
+    annotation_deferred clear is a harmless no-op on already-processed rows),
+    refine work on heavy-refine (heal_refine_batch_task), and re-aggregation
+    on heavy-embed.
 
     Idempotent — annotate/refine/aggregate are all safe to redo, so re-run any
-    window or the whole range freely. Best-effort ordering only (bulk can't await
-    heavy): a week's aggregate can dispatch before its annotate/refine batches
-    finish, and a row promoted mid-run isn't reconsidered this pass — both
-    harmless, re-run if a pass doesn't fully settle.
+    window or the whole range freely. Best-effort ordering only (bulk can't
+    await the heavy-* queues): a week's aggregate can dispatch before its
+    annotate/refine batches finish, and a row promoted mid-run isn't
+    reconsidered this pass — both harmless, re-run if a pass doesn't fully settle.
 
         python manage.py run_task reprocess_corpus_task scope=deferred limit=2000 --sync
         python manage.py run_task reprocess_corpus_task scope=unfinished --sync
@@ -821,12 +822,14 @@ def reprocess_corpus_task(
         if remaining is not None:
             annotate_ids = annotate_ids[:remaining]
             remaining -= len(annotate_ids)
-        annotate_batches += _dispatch_batches(annotate_ids, batch_size, annotate_deferred_batch_task, rehydrate=rehydrate)
+        annotate_batches += _dispatch_batches(
+            annotate_ids, batch_size, annotate_deferred_batch_task, queue='heavy-backfill', rehydrate=rehydrate,
+        )
         annotated += len(annotate_ids)
 
         if scope == 'unfinished':
             refine_ids = list(m.Article.objects.filter(**window, stage=m.Article.STAGE_REFINE).values_list('id', flat=True))
-            refine_batches += _dispatch_batches(refine_ids, batch_size, heal_refine_batch_task)
+            refine_batches += _dispatch_batches(refine_ids, batch_size, heal_refine_batch_task, queue='heavy-refine')
             if not annotate_ids and not refine_ids:
                 # Nothing fresh dispatched this week, so annotate_articles/
                 # refine_articles won't fire their own debounced aggregate
@@ -836,7 +839,7 @@ def reprocess_corpus_task(
                 # interrupted run). When there IS fresh work, the trigger
                 # already covers this window; dispatching again here would
                 # just re-cluster it twice back to back for no reason.
-                enqueue(aggregate_history_window_task, w_start, w_end, True, queue='heavy')
+                enqueue(aggregate_history_window_task, w_start, w_end, True, queue='heavy-embed')
             aggregate_windows += 1
 
         if remaining is not None and remaining <= 0:
@@ -887,7 +890,13 @@ def resume_deferred_backfill_task() -> dict:
 
 PRIORITY_BACKFILL_BATCH_TAG = 'fc_train_2026_07'  # keep in sync with migrations/core/0026
 PRIORITY_BACKFILL_TRAIN_WINDOW_DAYS = 540 + 60     # FORECAST_TRAIN_WINDOW_DAYS + buffer
-PRIORITY_BACKFILL_DISPATCH_BATCH_SIZE = 8          # matches services/stages.py annotate chunk_size
+# Deliberately small and NOT tied to services/stages.py annotate chunk_size
+# (was 8/8 when both ran on the same shared 'heavy' queue and interleaving
+# with live traffic mattered; annotate now runs on its own heavy-live queue,
+# fully isolated from this cohort's heavy-backfill dispatch, so there's no
+# interleaving concern left — kept small purely to bound heavy-backfill's
+# single-concurrency job duration).
+PRIORITY_BACKFILL_DISPATCH_BATCH_SIZE = 8
 
 
 @shared_task(**_RETRY_KW)
@@ -954,7 +963,10 @@ def advance_priority_backfill_task() -> dict:
     if fetched_ids:
         if _in_flight(annotate_deferred_batch_task):
             return {'stage': 'annotate', 'remaining': len(fetched_ids), 'dispatched': False, 'reason': 'already in flight'}
-        _dispatch_batches([str(i) for i in fetched_ids], PRIORITY_BACKFILL_DISPATCH_BATCH_SIZE, annotate_deferred_batch_task, rehydrate=False)
+        _dispatch_batches(
+            [str(i) for i in fetched_ids], PRIORITY_BACKFILL_DISPATCH_BATCH_SIZE,
+            annotate_deferred_batch_task, queue='heavy-backfill', rehydrate=False,
+        )
         logger.info('advance_priority_backfill_task: re-dispatched annotate for %d article(s)', len(fetched_ids))
         return {'stage': 'annotate', 'remaining': len(fetched_ids), 'dispatched': True}
 
@@ -962,7 +974,10 @@ def advance_priority_backfill_task() -> dict:
     if refine_ids:
         if _in_flight(heal_refine_batch_task):
             return {'stage': 'refine', 'remaining': len(refine_ids), 'dispatched': False, 'reason': 'already in flight'}
-        _dispatch_batches([str(i) for i in refine_ids], PRIORITY_BACKFILL_DISPATCH_BATCH_SIZE, heal_refine_batch_task)
+        _dispatch_batches(
+            [str(i) for i in refine_ids], PRIORITY_BACKFILL_DISPATCH_BATCH_SIZE,
+            heal_refine_batch_task, queue='heavy-refine',
+        )
         logger.info('advance_priority_backfill_task: dispatched refine for %d article(s)', len(refine_ids))
         return {'stage': 'refine', 'remaining': len(refine_ids), 'dispatched': True}
 
@@ -978,7 +993,7 @@ def advance_priority_backfill_task() -> dict:
     weeks = 0
     while w_start < now:
         w_end = min(w_start + step, now)
-        enqueue(aggregate_history_window_task, w_start, w_end, True, queue='heavy')
+        enqueue(aggregate_history_window_task, w_start, w_end, True, queue='heavy-embed')
         weeks += 1
         w_start = w_end
     cache_set(marker, True, timeout=None)

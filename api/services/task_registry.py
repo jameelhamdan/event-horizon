@@ -5,17 +5,23 @@ caller and not the other. Pipeline stages pick their own queue in
 services/stages.py — pipeline_tick_task and dispatch_stage_task are light
 dispatchers and correctly fall through to 'default' here.
 
-HEAVY_TASKS: anything that loads a transformer/embedding model (MiniLM,
-FinBERT, NER, MarianMT, mDeBERTa) must be listed here — worker-heavy is the
-only queue sized for that memory footprint. BULK_TASKS: long one-shot jobs or
-pure dispatchers that fan work out to heavy — never both in the same task.
+HEAVY_TASK_QUEUES: anything that loads a transformer/embedding model (MiniLM,
+FinBERT, NER, MarianMT, mDeBERTa) must be listed here, mapped to whichever of
+the four heavy-* queues (see docker-compose.yml) matches its model footprint —
+each queue's containers are sized for exactly that footprint. BULK_TASKS:
+long one-shot jobs or pure dispatchers that fan work out to a heavy-* queue —
+never both in the same task.
 """
-HEAVY_TASKS = frozenset({
-    'refresh_topics_task',
-    'discover_topics_task',
-    'generate_newsletter_task',
-    'aggregate_full_task',
-})
+HEAVY_TASK_QUEUES = {
+    # Cloud-LLM prose generation, low-frequency daily jobs — no local model
+    # footprint of their own; heavy-embed is a safe low-traffic home for them.
+    'refresh_topics_task': 'heavy-embed',
+    'discover_topics_task': 'heavy-embed',
+    'generate_newsletter_task': 'heavy-embed',
+    # Full 168h aggregate sweep — same clustering/embedding work as the
+    # 'aggregate' pipeline stage.
+    'aggregate_full_task': 'heavy-embed',
+}
 BULK_TASKS = frozenset({
     'backfill_prices_task',
     'train_forecast_model_task',
@@ -27,8 +33,8 @@ BULK_TASKS = frozenset({
 def queue_for_task(name: str) -> str:
     if name in BULK_TASKS:
         return 'bulk'
-    if name in HEAVY_TASKS:
-        return 'heavy'
+    if name in HEAVY_TASK_QUEUES:
+        return HEAVY_TASK_QUEUES[name]
     return 'default'
 
 
