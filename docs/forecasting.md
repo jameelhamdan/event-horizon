@@ -157,8 +157,8 @@ python manage.py evaluate_freshness                   # capstone eval: fetch→m
 ```
 
 `backfill_prices --dry-run` is useful for checking coverage. `forecast_e2e` chains
-backfill→route→train→run→score (+ optional backtest) and writes a per-stage JSON report
-(mirrors `e2e_pipeline`). `evaluate_forecasting` (`services/forecasting/evaluate.py`) adds the
+backfill→route→train→run→score (+ optional backtest) and writes a per-stage JSON report.
+`evaluate_forecasting` (`services/forecasting/evaluate.py`) adds the
 two capstone headline numbers on top of the backtest: routing **Precision@k** of the rule
 router's top-k `affected_indicators` vs realized ±1σ next-bar moves (reported against the
 pooled random-routing base rate), and walk-forward **24h return MAE** vs the zero-return

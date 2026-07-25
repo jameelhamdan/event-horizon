@@ -134,6 +134,16 @@ def key_stage_last_dispatch(stage: str) -> str:
     return f'pipeline:stage:last_dispatch:{stage}'
 
 
+def key_aggregate_trigger(window_key: str) -> str:
+    """Debounce marker for the event-driven aggregate trigger (see
+    services.workflow.events.trigger_aggregate_for_articles): set while a
+    delayed aggregate_history_window_task is already scheduled for this
+    CLUSTER_DATE_WINDOW_DAYS-aligned window, so a burst of annotate/refine
+    chunks landing in the same window coalesces into one job instead of one
+    per chunk. window_key is the window's start date, 'YYYY-MM-DD'."""
+    return f'pipeline:aggregate:trigger:{window_key}'
+
+
 def key_backfill_checkpoint(start: str, end: str) -> str:
     """Redis SET of completed '{day_iso}:{source_code}' members (SADD/SMEMBERS).
     v3: members are per (day, source) — a source-day is only marked once its

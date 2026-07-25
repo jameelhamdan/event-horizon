@@ -1,7 +1,7 @@
 import logging
 import time
 from collections import defaultdict
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone as dt_timezone
 
 from django.utils import timezone
 
@@ -11,6 +11,24 @@ logger = logging.getLogger(__name__)
 # sub-clustering, so a multi-day event (published_on spread across a few
 # days) can still land in one cluster instead of being split by calendar day.
 CLUSTER_DATE_WINDOW_DAYS = 3
+
+# Debounce window for trigger_aggregate_for_articles: a burst of annotate/
+# refine chunks landing in the same CLUSTER_DATE_WINDOW_DAYS window coalesces
+# into one delayed aggregate_history_window_task instead of one per chunk.
+AGGREGATE_TRIGGER_DEBOUNCE_SECONDS = 90
+# Backfill/historical articles get a much longer debounce: live traffic is
+# naturally date-local batch-to-batch (chunks land in whatever window "now"
+# is), so 90s coalesces a burst reliably. Backfill/priority-cohort dispatch
+# is NOT date-local — batches are chunked by id, weight-rank, or a wide week
+# window, so a single batch can touch many different CLUSTER_DATE_WINDOW_DAYS
+# windows, and a given window's articles can trickle in minutes apart across
+# the whole run. A 90s debounce would repeatedly lapse and re-fire a full
+# re-embed+cluster for the same window many times over, competing with
+# annotate/refine for the same 3 heavy workers — the exact contention this
+# trigger exists to avoid. Backfill doesn't need sub-minute propagation
+# anyway (there's no live map latency to protect), so trade latency for far
+# fewer redundant dispatches.
+AGGREGATE_TRIGGER_DEBOUNCE_BACKFILL_SECONDS = 900
 
 
 def _date_window_key(dt: datetime) -> str:
@@ -37,6 +55,98 @@ def iter_aggregate_windows(start: datetime, end: datetime, window_days: int = 30
     while current < end:
         yield current, min(current + step, end)
         current += step
+
+
+def trigger_aggregate_for_articles(article_ids: list) -> int:
+    """Event-driven aggregate trigger: call right after a chunk of articles
+    reaches a terminal, located annotate/refine outcome, so their events
+    propagate within AGGREGATE_TRIGGER_DEBOUNCE_SECONDS instead of waiting on
+    a periodic scan. This is what makes aggregation not depend on the live
+    'aggregate' stage's 30m cadence — that stage (and the daily
+    aggregate_full_task sweep) still run as a repair safety net, but are no
+    longer the primary path new events arrive through. Historical/backfill
+    articles benefit the same way: their published_on windows sit far outside
+    the live stage's 72h trailing lookback, so without this they'd only ever
+    surface via an explicit aggregate_history_task/reprocess_corpus_task call.
+
+    Looks up each id's published_on, buckets into the same
+    CLUSTER_DATE_WINDOW_DAYS-aligned windows aggregate_events clusters within,
+    and schedules one debounced aggregate_history_window_task per distinct
+    window touched — a Redis marker (services.cache.key_aggregate_trigger)
+    skips scheduling a window that already has a pending delayed job, since
+    that job reads fresh state from the DB at execution time and will pick up
+    these ids too. Returns the number of windows (re-)scheduled.
+    """
+    from django.conf import settings
+
+    if not article_ids or not settings.TASK_QUEUE_ENABLED:
+        # The debounce/delay only means anything against a real Celery broker
+        # (countdown is a broker ETA — services.queue.enqueue's sync fallback
+        # ignores it and runs immediately). Without this guard, every sync-mode
+        # caller (TASK_QUEUE_ENABLED=False is the local/test default) would get
+        # a full clustering + inline topic-tag pass as a hidden, surprising-
+        # latency side effect of annotate/refine.
+        return 0
+
+    # Best-effort throughout, like TaskRun tracking in services/queue.py: this
+    # is a fire-and-forget enhancement over annotate_articles/refine_articles,
+    # not core to their job. The real work (bulk_update) already committed
+    # before this runs, so a Redis hiccup or bug here must never propagate up
+    # and mark an otherwise-successful annotate/refine Celery task FAILED
+    # (which would trigger a needless retry of already-persisted work).
+    try:
+        return _schedule_aggregate_windows(article_ids)
+    except Exception:
+        logger.exception('[aggregate-trigger] failed to schedule for %d article(s)', len(article_ids))
+        return 0
+
+
+def _schedule_aggregate_windows(article_ids: list) -> int:
+    from core.models import Article
+    from services.cache import cache_get, cache_set, key_aggregate_trigger
+    from services.queue import enqueue
+
+    rows = Article.objects.filter(
+        id__in=article_ids, processed_on__isnull=False, location__isnull=False,
+    ).exclude(location='').values_list('published_on', 'extra_data')
+
+    # Per window: True if ANY contributing article this call is backfill-origin
+    # (extra_data.backfill_day set — same marker services.stages._is_backfill
+    # uses) — that window gets the longer debounce, since one straggler batch
+    # from a live-adjacent day shouldn't force live's short debounce onto a
+    # window a slow backfill run keeps touching.
+    window_is_backfill: dict[str, bool] = {}
+    for published_on, extra_data in rows:
+        if published_on is None:
+            continue
+        window_key = _date_window_key(published_on)
+        is_backfill = bool((extra_data or {}).get('backfill_day'))
+        window_is_backfill[window_key] = window_is_backfill.get(window_key, False) or is_backfill
+
+    if not window_is_backfill:
+        return 0
+
+    from services.tasks import aggregate_history_window_task
+
+    scheduled = 0
+    for window_key, is_backfill in window_is_backfill.items():
+        cache_key = key_aggregate_trigger(window_key)
+        if cache_get(cache_key):
+            continue
+        debounce = AGGREGATE_TRIGGER_DEBOUNCE_BACKFILL_SECONDS if is_backfill else AGGREGATE_TRIGGER_DEBOUNCE_SECONDS
+        cache_set(cache_key, True, timeout=debounce)
+        w_start = date.fromisoformat(window_key)
+        w_start_dt = datetime(w_start.year, w_start.month, w_start.day, tzinfo=dt_timezone.utc)
+        w_end_dt = w_start_dt + timedelta(days=CLUSTER_DATE_WINDOW_DAYS)
+        enqueue(
+            aggregate_history_window_task, w_start_dt, w_end_dt, True,
+            queue='heavy', countdown=debounce,
+        )
+        scheduled += 1
+
+    if scheduled:
+        logger.info('[aggregate-trigger] scheduled %d window(s) for delayed aggregate', scheduled)
+    return scheduled
 
 
 def _aggregate_llm_usage(articles: list) -> dict:

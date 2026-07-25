@@ -58,6 +58,7 @@ services:
     env_file: .env.app
     volumes:
       - ./media_data:/app/media
+      - ./forecast_models:/app/forecast_models
       - static_data:/app/.static
     # 1g is generous for plain Django/uvicorn (no ML models load in this
     # codepath — that's all on the celery queues below); capped so a leak
@@ -118,6 +119,7 @@ services:
     env_file: .env.app
     volumes:
       - ./media_data:/app/media
+      - ./forecast_models:/app/forecast_models
     # 15g for 3 model children (~7.2GB worst-case steady active + one child's
     # cap for recycle overlap = ~9.6GB) — the rest is leak/spike headroom. This
     # is the only queue that runs continuously (annotate + refine) and the
@@ -142,6 +144,7 @@ services:
     env_file: .env.app
     volumes:
       - ./media_data:/app/media
+      - ./forecast_models:/app/forecast_models
     # No ML models on this queue (fetch/stream/dispatch I/O only) — small cap.
     deploy:
       resources:
@@ -172,6 +175,7 @@ services:
     env_file: .env.app
     volumes:
       - ./media_data:/app/media
+      - ./forecast_models:/app/forecast_models
     # Single worker; jobs (backfills, LightGBM training) can spike, but this
     # queue is idle almost all the time — not the continuous live pipeline —
     # so it gets a smaller slice than worker-heavy. An overrun is OOM-killed

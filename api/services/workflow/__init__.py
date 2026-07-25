@@ -5,7 +5,7 @@ from services.workflow.articles import (
     fetch_sources,
     refine_articles,
 )
-from services.workflow.events import aggregate_events, pipeline_coverage
+from services.workflow.events import aggregate_events, pipeline_coverage, trigger_aggregate_for_articles
 from services.workflow.topics import (
     _needs_tagging,
     event_needs_tagging,
@@ -24,6 +24,7 @@ __all__ = [
     'annotate_articles',
     'refine_articles',
     'aggregate_events',
+    'trigger_aggregate_for_articles',
     'pipeline_coverage',
     '_needs_tagging',
     'event_needs_tagging',
