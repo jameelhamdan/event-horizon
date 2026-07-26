@@ -45,11 +45,11 @@ TOPIC_TO_SYMBOLS: dict[str, list[str]] = {
     'middle-east-conflict': ['CL=F', 'GC=F', '^VIX'],
     'iran':                 ['CL=F', 'GC=F', '^VIX'],
     'opec':                 ['CL=F'],
-    'fed-rates':            ['^TNX', 'SPY', 'GC=F', 'DX-Y.NYB'],
-    'us-economy':           ['SPY', 'DX-Y.NYB', '^VIX'],
+    'fed-rates':            ['^TNX', 'SPY', 'GC=F', 'DX-Y.NYB', 'EURUSD=X'],
+    'us-economy':           ['SPY', 'DX-Y.NYB', '^VIX', 'EURUSD=X'],
     'china-economy':        ['CL=F', 'SPY'],
-    'us-china-trade':       ['SPY', 'DX-Y.NYB', '^VIX'],
-    'inflation':            ['GC=F', '^TNX', 'DX-Y.NYB'],
+    'us-china-trade':       ['SPY', 'DX-Y.NYB', '^VIX', 'EURUSD=X'],
+    'inflation':            ['GC=F', '^TNX', 'DX-Y.NYB', 'EURUSD=X'],
     'crypto':               ['BTC-USD', 'ETH-USD'],
     'bitcoin':              ['BTC-USD'],
 }
@@ -65,17 +65,22 @@ CATEGORY_REGION_RULES: list[tuple[str, str, list[str]]] = [
     ('conflict',  '',            ['GC=F', '^VIX', 'CL=F']),
     ('disaster',  'gulf',        ['CL=F']),
     ('disaster',  '',            ['GC=F']),
-    ('economic',  '',            ['SPY', 'GC=F', '^TNX', 'DX-Y.NYB']),
-    ('political', 'us',          ['SPY', 'DX-Y.NYB', '^VIX']),
-    ('political', '',            ['GC=F', 'SPY', '^VIX']),
+    # EURUSD=X added alongside DX-Y.NYB (2026-07-26, forecasting-improvement plan) —
+    # it's the only panel symbol (services/market_symbols.py) that had zero routing
+    # rules anywhere, so every training row for it had constant-zero event features.
+    # Routed as the inverse of DX-Y.NYB (weaker dollar -> higher EUR/USD) via
+    # SYMBOL_AFFINITY below, not given its own weight here.
+    ('economic',  '',            ['SPY', 'GC=F', '^TNX', 'DX-Y.NYB', 'EURUSD=X']),
+    ('political', 'us',          ['SPY', 'DX-Y.NYB', '^VIX', 'EURUSD=X']),
+    ('political', '',            ['GC=F', 'SPY', '^VIX', 'EURUSD=X']),
     ('health',    '',            ['^VIX', 'SPY']),
 ]
 
 # fallback if no rules match
 CATEGORY_DEFAULTS: dict[str, list[str]] = {
     'conflict':  ['GC=F', 'CL=F', '^VIX'],
-    'economic':  ['SPY', 'GC=F', '^TNX'],
-    'political': ['GC=F', 'SPY'],
+    'economic':  ['SPY', 'GC=F', '^TNX', 'EURUSD=X'],
+    'political': ['GC=F', 'SPY', 'EURUSD=X'],
     'disaster':  ['GC=F'],
     'health':    ['^VIX', 'SPY'],
     'general':   [],
@@ -129,9 +134,12 @@ SYMBOL_AFFINITY: dict[tuple[str, str], float] = {
     # economic — risk assets move WITH sentiment; VIX inverse; gold a mild haven
     ('economic', 'SPY'): 0.9, ('economic', 'GC=F'): -0.4, ('economic', '^TNX'): 0.9,
     ('economic', 'DX-Y.NYB'): 0.8, ('economic', '^VIX'): -0.6,
+    # EURUSD=X inverse of DX-Y.NYB in the same category (weaker dollar -> higher
+    # EUR/USD), damped since the relationship is indirect rather than definitional.
+    ('economic', 'EURUSD=X'): -0.7,
     # political — gold & VIX inverse (haven / fear); equities & dollar with sentiment
     ('political', 'GC=F'): -0.6, ('political', 'SPY'): 0.7, ('political', '^VIX'): -0.7,
-    ('political', 'DX-Y.NYB'): 0.6,
+    ('political', 'DX-Y.NYB'): 0.6, ('political', 'EURUSD=X'): -0.5,
     # disaster — commodity supply disruption & haven bid lift these
     ('disaster', 'GC=F'): -0.5, ('disaster', 'CL=F'): -0.5,
     # health — VIX inverse (fear), equities with sentiment

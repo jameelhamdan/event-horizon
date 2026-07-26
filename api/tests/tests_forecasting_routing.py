@@ -83,6 +83,23 @@ def test_route_unknown_topic_slug_contributes_nothing():
     assert symbols == []
 
 
+def test_route_economic_includes_eurusd():
+    """EURUSD=X previously had no routing rule anywhere (2026-07-26 fix) — economic
+    news should now reach it, same as DX-Y.NYB."""
+    from services.forecasting.routing import route_event_to_symbols
+    with _patch_panel():
+        symbols = route_event_to_symbols('economic', '', [])
+    assert 'EURUSD=X' in symbols
+    assert 'DX-Y.NYB' in symbols
+
+
+def test_route_political_us_includes_eurusd():
+    from services.forecasting.routing import route_event_to_symbols
+    with _patch_panel():
+        symbols = route_event_to_symbols('political', 'US election', [])
+    assert 'EURUSD=X' in symbols
+
+
 # ── asymmetric_sentiment ───────────────────────────────────────────────────────
 
 def test_asymmetric_sentiment_none_is_small_positive_default():
@@ -182,6 +199,19 @@ def test_weighted_symbols_positive_economic_directions():
         assert by_symbol['^VIX'] < 0            # fear gauge falls on good news
 
 
+def test_weighted_eurusd_inverse_of_dollar_index():
+    """EURUSD=X should move opposite DX-Y.NYB for the same economic event — a
+    weaker dollar (DX-Y.NYB down) means a higher EUR/USD quote (EURUSD=X up)."""
+    from services.forecasting.routing import route_event_to_weighted_symbols
+    with _patch_panel():
+        weighted = route_event_to_weighted_symbols(
+            'economic', '', [], sub_categories=['monetary-policy'], sentiment=0.6,
+        )
+    by_symbol = {r['symbol']: r['weight'] for r in weighted}
+    assert by_symbol['DX-Y.NYB'] > 0
+    assert by_symbol['EURUSD=X'] < 0
+
+
 def test_risk_off_category_damps_positive_but_not_direction():
     """A positive sentiment on a conflict event is damped (likely a misread of
     escalation words) — smaller magnitude, same direction; negative is not."""
@@ -250,6 +280,8 @@ _TESTS = [
     test_route_dedupes_symbols_across_topic_and_rule,
     test_route_never_emits_off_panel_symbol,
     test_route_unknown_topic_slug_contributes_nothing,
+    test_route_economic_includes_eurusd,
+    test_route_political_us_includes_eurusd,
     test_asymmetric_sentiment_none_is_small_positive_default,
     test_asymmetric_sentiment_negative_amplified_1_5x,
     test_asymmetric_sentiment_negative_clamped_at_neg_1_5,
@@ -262,6 +294,7 @@ _TESTS = [
     test_weighted_symbols_empty_when_no_symbols_routed,
     test_weighted_symbols_shape_and_polarity_for_negative_conflict,
     test_weighted_symbols_positive_economic_directions,
+    test_weighted_eurusd_inverse_of_dollar_index,
     test_risk_off_category_damps_positive_but_not_direction,
     test_vix_always_inverts_sentiment,
     test_weighted_symbols_magnitude_never_exceeds_one,
