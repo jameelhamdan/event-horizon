@@ -139,11 +139,30 @@ services:
     # max-tasks-per-child=500 (was 200) — same reload-cost reasoning as
     # heavy-live: fewer child recycles means less time spent reloading models
     # instead of doing backfill work. max-memory-per-child unchanged.
-    command: sh -c "celery -A app worker -Q heavy-backfill --concurrency=1 --pool=prefork -O fair --max-tasks-per-child=500 --max-memory-per-child=2200000 -n heavy-backfill@%h"
+    #
+    # Raised from concurrency=1/3g to 3/10g (2026-07-25) to actually drain the
+    # fc_train_2026_07 priority-backfill cohort (migrations/core/0029) instead
+    # of trickling through one worker at a time. Oversubscribes the host's
+    # 12-logical-thread budget (see worker-bulk's budget comment below) on
+    # purpose — kept as the new baseline rather than reverted post-cohort:
+    # these are idle Celery children the rest of the time (near-0% CPU, no
+    # memory held beyond what's actually in use), so the extra concurrency
+    # and headroom cost nothing while heavy-backfill is quiet and pay for
+    # themselves the next time a large reprocess/backfill run needs it.
+    command: sh -c "celery -A app worker -Q heavy-backfill --concurrency=3 --pool=prefork -O fair --max-tasks-per-child=500 --max-memory-per-child=2200000 -n heavy-backfill@%h"
     environment:
       - TOKENIZERS_PARALLELISM=false
       - OMP_NUM_THREADS=2
       - MKL_NUM_THREADS=2
+      # MarianMT translation is display-only (services/translation/__init__.py
+      # docstring) — never read by services/forecasting/*, unlike FinBERT
+      # (kept on: it's a trained feature + routing.py's preferred sentiment
+      # signal). Off here to cut per-article cost on this queue: the
+      # autoregressive generation step is the heaviest part of the annotate
+      # pass. Trade-off: backfill-annotated articles (this queue's entire
+      # workload) get no 'ar' translation block going forward, not just the
+      # fc_train_2026_07 cohort.
+      - TRANSLATION_ENABLED=false
     depends_on:
       mongo:
         condition: service_started
@@ -156,8 +175,8 @@ services:
     deploy:
       resources:
         limits:
-          memory: 3g
-    memswap_limit: 3g
+          memory: 10g
+    memswap_limit: 10g
 
   # Refine judge only (refine stage + heal_refine_batch_task) — MiniLM +
   # zero-shot ensemble (deberta-v3 + bge-m3), never NER/FinBERT/MarianMT. Kept
@@ -169,7 +188,27 @@ services:
     # ~2GB measured warm with both ensemble members loaded and exercised.
     # max-tasks-per-child=500 (was 200) — same reload-cost reasoning as
     # heavy-live/heavy-backfill above.
-    command: sh -c "celery -A app worker -Q heavy-refine --concurrency=1 --pool=prefork -O fair --max-tasks-per-child=500 --max-memory-per-child=2400000 -n heavy-refine@%h"
+    #
+    # Raised from concurrency=1/3g to 2/7g alongside heavy-backfill above
+    # (2026-07-25) so refine-healing keeps pace with the fc_train_2026_07
+    # cohort (migrations/core/0029) instead of becoming the new bottleneck.
+    # Kept as the new baseline, not reverted — same reasoning as
+    # heavy-backfill: idle Celery children cost ~nothing between bursts.
+    #
+    # Raised again 2/7g -> 4/12g (2026-07-26): even at concurrency=2 this
+    # queue was still the bottleneck — heal_refine_batch_task jobs for the
+    # fc_train_2026_07 cohort were queuing behind the live refine stage's own
+    # chunks with no throughput to spare, so the cohort's refine-healing
+    # phase never advanced (0 heal_refine_batch_task completions in hours
+    # despite advance_priority_backfill_task dispatching them). Measured
+    # idle-host headroom at the time: heavy-refine at concurrency=2 was the
+    # only heavy-* queue drawing any CPU (~394%/1200% = ~4 of 12 threads),
+    # everything else near-0%, 20g of 30g RAM free — this box has nothing
+    # else competing for it, so doubling again costs the other queues
+    # nothing day-to-day and only trades against heavy-live during a
+    # simultaneous live-traffic burst (accepted, same as heavy-backfill's
+    # oversubscription below).
+    command: sh -c "celery -A app worker -Q heavy-refine --concurrency=4 --pool=prefork -O fair --max-tasks-per-child=500 --max-memory-per-child=2400000 -n heavy-refine@%h"
     environment:
       - TOKENIZERS_PARALLELISM=false
       - OMP_NUM_THREADS=2
@@ -186,8 +225,8 @@ services:
     deploy:
       resources:
         limits:
-          memory: 3g
-    memswap_limit: 3g
+          memory: 12g
+    memswap_limit: 12g
 
   # Embedding-only work: aggregate + tag stages, plus every dispatcher that
   # only ever fans out aggregate_history_window_task (aggregate_history_task,
@@ -274,17 +313,26 @@ services:
     # api service (1g of that 4g); the remaining 28g goes to whatever actually
     # benefits — overwhelmingly the heavy-* queues, the only continuously-running
     # ones (live analyze/annotate + backfill + refine) and the throughput
-    # bottleneck for corpus reprocess. Current sum:
-    #   reserved (system + api) 4g + heavy-live 6g + heavy-backfill 3g +
-    #   heavy-refine 3g + heavy-embed 1.5g + worker-light 1g + worker-bulk 2g +
-    #   mongo 9g + redis 0.5g + flower 0.25g = 30.25g.
+    # bottleneck for corpus reprocess. Sum, as of the heavy-refine concurrency
+    # bump for the fc_train_2026_07 cohort (2026-07-25 heavy-backfill/
+    # heavy-refine bump, 2026-07-26 heavy-refine follow-up bump —
+    # migrations/core/0029, see that service's notes above):
+    #   reserved (system + api) 4g + heavy-live 6g + heavy-backfill 10g +
+    #   heavy-refine 12g + heavy-embed 1.5g + worker-light 1g + worker-bulk 2g +
+    #   mongo 9g + redis 0.5g + flower 0.25g = 46.25g nominal caps against 32g
+    #   installed RAM — over-provisioned on paper but fine in practice, since
+    #   caps are ceilings, not reservations, and heavy-backfill/heavy-refine
+    #   sit near-idle (their pre-bump footprint) whenever there's no large
+    #   reprocess/backfill/refine run in flight. Watch actual usage
+    #   (docker stats), not this nominal sum, if several heavy-* queues are
+    #   ever saturated at the same time.
     # Every cap has memswap_limit == memory (no swap beyond the hard cap, clean
-    # OOM-kill instead of host-wide thrashing). The heavy-* caps are sized to
-    # their actual working sets (see the notes above each service), not maxed
-    # out for their own sake — memory was never the bottleneck here, CPU is
-    # (i5-11500, 6 cores / 12 threads), so throwing unused RAM at it wouldn't
-    # speed anything up. If a service needs more, trim another's cap first —
-    # the ~32g sum is the constraint, not any one line.
+    # OOM-kill instead of host-wide thrashing). CPU, not memory, is this box's
+    # real constraint (i5-11500, 6 cores / 12 threads) — the heavy-backfill/
+    # heavy-refine concurrency bump above deliberately oversubscribes that
+    # budget for faster corpus throughput; it competes with heavy-live's live
+    # traffic when several queues are busy at once, which is an accepted
+    # trade-off, not an oversight.
     deploy:
       resources:
         limits:

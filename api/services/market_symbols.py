@@ -16,7 +16,12 @@ logger = logging.getLogger(__name__)
 # ── Hardcoded fallbacks (mirror the pre-MarketSymbol defaults) ────────────────
 # Used only when the MarketSymbol table is empty / unreachable.
 
-_FALLBACK_PANEL: list[str] = ['CL=F', 'GC=F', 'BTC-USD', 'SPY', 'EURUSD=X']
+# BTC-USD deprioritized (2026-07-26, forecasting-improvement plan) — crypto's
+# volatility isn't news-driven the way the rest of this panel is, so it's excluded
+# from the forecast panel here to match the MarketSymbol.is_forecast=False DB change
+# (migrations/core/0030). Still tracked/streamed elsewhere (get_yahoo_symbols etc.) —
+# only the forecast panel drops it.
+_FALLBACK_PANEL: list[str] = ['CL=F', 'GC=F', 'SPY', 'EURUSD=X']
 
 # symbol → (stream_key, name) for all historically-known symbols
 _FALLBACK_META: dict[str, tuple[str, str]] = {
