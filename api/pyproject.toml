@@ -6,7 +6,7 @@ requires-python = ">=3.13"
 
 dependencies = [
     # Django
-    "Django==6.0.6",
+    "Django==6.0.7",
     "djangorestframework==3.17.1",
     "django-import-export==4.4.1",
     "django-qsessions==2.1.0",
@@ -59,7 +59,7 @@ dependencies = [
 
     # PyTorch CPU-only — the +cpu build is resolved from the pytorch-cpu index
     # below (see [tool.uv.sources]) to avoid pulling CUDA binaries.
-    "torch==2.12.1",
+    "torch==2.13.0",
 ]
 
 [project.optional-dependencies]
@@ -73,6 +73,14 @@ dev = [
 # This is an application, not an installable package — uv should not try to build it.
 [tool.uv]
 package = false
+
+# Force a minimum version for a transitive-only build dep (torch pulls setuptools
+# with a loose >=77.0.3 bound; the resolver otherwise settles on an older pinned
+# release) — patches PYSEC-2026-3447 without adding setuptools as a direct
+# project dependency it doesn't actually import.
+constraint-dependencies = [
+    "setuptools>=83.0.0",
+]
 
 # PyTorch CPU-only wheel index. `explicit = true` means it is only consulted for
 # packages that opt in via [tool.uv.sources], so nothing else resolves against it.
