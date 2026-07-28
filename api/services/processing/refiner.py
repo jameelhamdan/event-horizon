@@ -27,6 +27,7 @@ leaves it at stage='refine' so the stage retries later.
 import json
 import logging
 import re
+import time
 
 from services.processing._lazy import lazy_loader
 from services.processing.taxonomy import CATEGORIES, SUB_CATEGORIES
@@ -65,7 +66,27 @@ _ZEROSHOT_LABELS: dict[str, str] = {
     'an ordinary crime, a court trial, a human-interest story, or a personal profile': 'general',
 }
 _ZEROSHOT_TEMPLATE = 'This news article is about {}.'
-_ZEROSHOT_BATCH = 16
+# Was 16 (matching the annotate/refine stage chunk_size exactly, so one
+# classify_zeroshot() call = one whole run_stage_chunk_task chunk in a single
+# try/except). Under CPU contention (e.g. heavy-backfill + heavy-refine both
+# saturated during a corpus reprocess) that meant one SoftTimeLimitExceeded
+# banked zero results for all 16 articles regardless of how many had already
+# finished — the entire stage chunk's job_timeout budget (1200s) burned for
+# nothing (see 2026-07-27 incident: 0 completions/hour on both queues despite
+# ~500% CPU each). Smaller sub-batches shrink that blast radius so a timeout
+# mid-run only discards a handful of texts, and _ZEROSHOT_DEADLINE_SECONDS
+# below stops issuing new sub-batches once time is tight, so the function
+# returns whatever it already has instead of racing Celery's hard kill.
+_ZEROSHOT_BATCH = 4
+# Self-imposed wall-clock budget for classify_zeroshot, checked before each
+# sub-batch. Safely under the annotate/refine stages' job_timeout=1200 (see
+# services/stages.py) so the function bails out with partial results on its
+# own terms rather than getting killed mid-inference — same pattern as
+# BACKFILL_CHUNK_DEADLINE_SECONDS in services/tasks.py. Deliberately not wired
+# to the stage's actual job_timeout (that would need threading a value through
+# annotator.py/refiner.py's callers); this is a fixed conservative floor that
+# holds regardless of how those per-stage timeouts get tuned later.
+_ZEROSHOT_DEADLINE_SECONDS = 600
 
 # Sanity gate for zero-shot 'conflict' verdicts: violent *metaphors* in soft
 # news ("EVs killed off", "silencing a generation") read as conflict to the NLI
@@ -182,7 +203,18 @@ _HEALTH_EVIDENCE = re.compile(
     re.I,
 )
 
-_zeroshot_pipeline = lazy_loader('zeroshot', 'ZEROSHOT_ENABLED', lambda: _build_zeroshot(ZEROSHOT_MODEL_NAMES))
+# Refine (single=False) only ever runs on articles annotate/classify_batch
+# already scored LOW-confidence with ZEROSHOT_MODEL_NAMES[0] (the primary
+# model, see _zeroshot_primary_pipeline below) — that's the entire trigger
+# for landing at stage='refine'. Re-running that same deterministic model
+# inside the "ensemble" therefore recomputes an already-known result: same
+# text in, same low-confidence answer out, for roughly half of refine's
+# compute. [1:] runs only the model(s) that DIDN'T already vote — a genuine
+# second opinion instead of a known answer averaged with a new one — while
+# roughly halving refine's per-article cost and memory footprint (measured
+# 2026-07-27: refine was the throughput bottleneck of the whole pipeline,
+# ~60s/article vs annotate's ~34s/article for exactly this reason).
+_zeroshot_pipeline = lazy_loader('zeroshot', 'ZEROSHOT_ENABLED', lambda: _build_zeroshot(ZEROSHOT_MODEL_NAMES[1:]))
 _zeroshot_primary_pipeline = lazy_loader(
     'zeroshot_primary', 'ZEROSHOT_ENABLED', lambda: _build_zeroshot(ZEROSHOT_MODEL_NAMES[:1]))
 
@@ -258,7 +290,19 @@ def classify_zeroshot(
     labels = list(_ZEROSHOT_LABELS)
     clipped = [t[:350] for t in texts]
     results: list[tuple[str | None, str | None, float]] = [(None, None, 0.0)] * len(texts)
+    t0 = time.monotonic()
     for i in range(0, len(clipped), _ZEROSHOT_BATCH):
+        if time.monotonic() - t0 > _ZEROSHOT_DEADLINE_SECONDS:
+            # Out of self-imposed budget — return what's already classified
+            # instead of starting another sub-batch that risks getting killed
+            # mid-inference by the stage's hard job_timeout. Untouched texts
+            # keep their (None, None, 0.0) default; refine_articles/annotate's
+            # caller already treats that as "unavailable, retry later".
+            logger.warning(
+                '[zeroshot] wall-clock budget (%ds) exceeded with %d/%d text(s) left — '
+                'returning partial results', _ZEROSHOT_DEADLINE_SECONDS, len(clipped) - i, len(clipped),
+            )
+            break
         chunk = clipped[i : i + _ZEROSHOT_BATCH]
         try:
             per_model = []
