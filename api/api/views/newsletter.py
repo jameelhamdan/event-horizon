@@ -14,6 +14,7 @@ from ..serializers import (
     SubscribeSerializer,
 )
 from services.email.mailer import send_confirmation_email
+from api.views.events import _parse_int
 
 logger = logging.getLogger(__name__)
 
@@ -86,10 +87,7 @@ class NewsletterListView(APIView):
     """GET /api/newsletter/ — list sent newsletters"""
 
     def get(self, request):
-        try:
-            limit = min(max(int(request.query_params.get('limit', 100)), 1), 500)
-        except ValueError:
-            limit = 100
+        limit = _parse_int(request.query_params.get('limit'), 100, 500)
         qs = DailyNewsletter.objects.filter(status=DailyNewsletter.STATUS_SENT).order_by('-date')
         newsletters = qs[:limit]
         serializer = NewsletterListSerializer(newsletters, many=True)

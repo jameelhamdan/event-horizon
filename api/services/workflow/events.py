@@ -16,17 +16,11 @@ CLUSTER_DATE_WINDOW_DAYS = 3
 # refine chunks landing in the same CLUSTER_DATE_WINDOW_DAYS window coalesces
 # into one delayed aggregate_history_window_task instead of one per chunk.
 AGGREGATE_TRIGGER_DEBOUNCE_SECONDS = 90
-# Backfill/historical articles get a much longer debounce: live traffic is
-# naturally date-local batch-to-batch (chunks land in whatever window "now"
-# is), so 90s coalesces a burst reliably. Backfill/priority-cohort dispatch
-# is NOT date-local — batches are chunked by id, weight-rank, or a wide week
-# window, so a single batch can touch many different CLUSTER_DATE_WINDOW_DAYS
-# windows, and a given window's articles can trickle in minutes apart across
-# the whole run. A 90s debounce would repeatedly lapse and re-fire a full
-# re-embed+cluster for the same window many times over on heavy-embed — wasted
-# work this trigger exists to avoid. Backfill doesn't need sub-minute
-# propagation anyway (there's no live map latency to protect), so trade
-# latency for far fewer redundant dispatches.
+# Backfill/priority-cohort batches aren't date-local (chunked by id or
+# weight-rank, not "now"), so a given window's articles can trickle in minutes
+# apart across a whole run — a 90s debounce would repeatedly re-fire the same
+# window's re-embed+cluster. Backfill has no live-map latency to protect, so
+# trade latency for far fewer redundant dispatches.
 AGGREGATE_TRIGGER_DEBOUNCE_BACKFILL_SECONDS = 900
 
 
@@ -87,12 +81,10 @@ def trigger_aggregate_for_articles(article_ids: list) -> int:
         # latency side effect of annotate/refine.
         return 0
 
-    # Best-effort throughout, like TaskRun tracking in services/queue.py: this
-    # is a fire-and-forget enhancement over annotate_articles/refine_articles,
-    # not core to their job. The real work (bulk_update) already committed
-    # before this runs, so a Redis hiccup or bug here must never propagate up
-    # and mark an otherwise-successful annotate/refine Celery task FAILED
-    # (which would trigger a needless retry of already-persisted work).
+    # Best-effort: this is a fire-and-forget enhancement over annotate_articles/
+    # refine_articles, not core to their job. The real work (bulk_update) already
+    # committed before this runs, so a failure here must never mark an otherwise-
+    # successful annotate/refine task FAILED and trigger a needless retry.
     try:
         return _schedule_aggregate_windows(article_ids)
     except Exception:

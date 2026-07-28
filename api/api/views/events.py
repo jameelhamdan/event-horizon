@@ -30,9 +30,7 @@ def _redis_cache():
 
 
 def _build_source_map() -> dict[str, str]:
-    """{source_code: name} — cached briefly in Redis. Sources change rarely, so a
-    short stale window is fine, and this spares every uncached caller (TopicEvents,
-    PriceLatest) a full Source scan per request."""
+    """{source_code: name}, cached briefly in Redis — sources change rarely."""
     cache = _redis_cache()
     if (cached := cache.get('api:sources:map')) is not None:
         return cached
@@ -116,9 +114,8 @@ class EventListView(APIView):
         if topic_slug := request.query_params.get('topic'):
             qs = qs.filter(topic_slugs=topic_slug)
 
-        # Events routed to a given market symbol (affected_indicators is a list of
-        # {symbol, weight} dicts; the key transform compiles to the Mongo dot-path
-        # 'affected_indicators.symbol', which matches inside arrays).
+        # Events routed to a given market symbol (affected_indicators is a list
+        # of {symbol, weight} dicts).
         symbol = request.query_params.get('symbol')
         if symbol:
             qs = qs.filter(affected_indicators__symbol=symbol)
@@ -192,9 +189,7 @@ class PriceLatestView(APIView):
         if (cached := cache.get(cache_key)) is not None:
             return Response(cached)
 
-        # Drive the lookup off the curated symbol set instead of walking the whole
-        # PriceTick collection: one indexed ('symbol', 'occurred_at') lookup per
-        # symbol via the model's -occurred_at default ordering.
+        # One indexed lookup per symbol in the curated panel, not a scan of PriceTick.
         symbols_qs = core_models.MarketSymbol.objects.filter(is_active=True)
         if stream_key:
             symbols_qs = symbols_qs.filter(stream_key=stream_key)
@@ -217,17 +212,15 @@ class PriceHistoryView(APIView):
         qs = core_models.PriceTick.objects.filter(symbol=symbol)
         now = datetime.now(tz=dt_timezone.utc)
 
-        try:
-            start = _parse_dt(raw) if (raw := request.query_params.get('from')) else now - timedelta(hours=24)
-        except ValueError:
-            return Response({'error': 'Invalid from date'}, status=status.HTTP_400_BAD_REQUEST)
+        if 'from' not in request.query_params:
+            qs = qs.filter(occurred_at__gte=now - timedelta(hours=24))
+        if 'to' not in request.query_params:
+            qs = qs.filter(occurred_at__lte=now)
 
-        try:
-            end = _parse_dt(raw) if (raw := request.query_params.get('to')) else now
-        except ValueError:
-            return Response({'error': 'Invalid to date'}, status=status.HTTP_400_BAD_REQUEST)
+        qs, err = _apply_date_range(qs, 'occurred_at', request, start_param='from', end_param='to')
+        if err:
+            return err
 
-        qs = qs.filter(occurred_at__gte=start, occurred_at__lte=end)
         limit = _parse_int(request.query_params.get('limit'), 500, 5000)
         serializer = PriceTickSerializer(qs[:limit], many=True)
         return Response(_envelope(serializer.data, symbol=symbol))
@@ -400,11 +393,13 @@ class TopicListView(APIView):
                 return Response({'error': 'Invalid year.'}, status=status.HTTP_400_BAD_REQUEST)
 
         limit = _parse_int(request.query_params.get('limit'), 200, 1000)
-        topics = list(qs[:limit])
 
-        # source filter — applied in Python (JSONField list contains check)
+        # source is a JSONField list-contains check, applied in Python — filter
+        # before slicing so combining it with other filters doesn't truncate early.
         if source_id := request.query_params.get('source'):
-            topics = [t for t in topics if source_id in (t.source_ids or [])]
+            topics = [t for t in qs if source_id in (t.source_ids or [])][:limit]
+        else:
+            topics = list(qs[:limit])
 
         return Response(_envelope(TopicSerializer(topics, many=True).data))
 

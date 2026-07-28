@@ -1,13 +1,7 @@
-"""Staff-only internal API — read already-ingested Article rows straight from
-production Mongo, filtered by year/month/day. Lets eval/analysis tooling
-(see .claude/skills/pipeline-eval-live) sample real, already-fetched-and-
-annotated articles instead of live-fetching from RSS/Wayback/Wikipedia —
-faster, no rate limits, and immune to upstream sites changing their markup.
-
-Not part of the public map API surface: gated by IsAdminUser (Django admin
-session auth — log into /admin/ first) rather than left open like the rest of
-api/views/, since it exposes pipeline-internal fields (content, stage,
-refined_by) the public ArticleSerializer deliberately omits.
+"""Staff-only internal API — reads already-ingested Article rows by year/month/day,
+for eval/analysis tooling that wants real production data instead of live-fetching.
+Exposes pipeline-internal fields the public ArticleSerializer omits, so it's gated
+by IsAdminUser rather than left open like the rest of api/views/.
 """
 from datetime import datetime, timedelta, timezone as dt_timezone
 
@@ -57,7 +51,7 @@ class HistoricalArticleListView(APIView):
             start = datetime(year, month, 1, tzinfo=dt_timezone.utc)
             end = datetime(year + 1, 1, 1, tzinfo=dt_timezone.utc) if month == 12 else datetime(year, month + 1, 1, tzinfo=dt_timezone.utc)
 
-        # Explicit datetime range, not __date — see CLAUDE.md's Django/MongoDB notes.
+        # __date isn't supported on this backend — use an explicit range instead.
         qs = core_models.Article.objects.filter(published_on__gte=start, published_on__lt=end)
 
         source_codes = request.query_params.getlist('source')

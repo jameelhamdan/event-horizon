@@ -41,10 +41,7 @@ PROCESS_CLAIM_TTL_HOURS = 6
 # 'analyze' stage's full cloud-LLM pass, rather than the free on-prem
 # 'annotate' pass. 2x the analyze cadence (every_minutes=180 below) so one
 # missed/delayed tick doesn't strand an article — anything older falls
-# through to 'annotate' automatically (see _annotate_ids), which is also
-# what happens for the entire pre-existing backlog and any historical
-# backfill: this window is what makes "live" mean "just fetched", not merely
-# "not explicitly marked as backfill".
+# through to 'annotate' automatically (see _annotate_ids).
 LIVE_ANALYZE_FRESHNESS_HOURS = 6
 
 
@@ -109,9 +106,8 @@ def _analyze_pending():
     """DB-narrowed candidate set for the 'analyze' stage: fetched articles
     young enough to still be "live" (see LIVE_ANALYZE_FRESHNESS_HOURS).
     Informational/coverage only — may include a few backfill-tagged articles
-    that happen to be this recent (rare: backfill and live fetch running at
-    the same time); _analyze_ids applies the precise exclusion below, the
-    same DB-narrow-then-Python-filter split the tag stage uses."""
+    that happen to be this recent; _analyze_ids below applies the precise
+    exclusion."""
     from core import models as m
     cutoff = _now() - timedelta(hours=LIVE_ANALYZE_FRESHNESS_HOURS)
     return _claim_free_articles(m.Article.STAGE_FETCHED).filter(created_on__gte=cutoff)
@@ -125,20 +121,17 @@ def _analyze_ids(limit: int) -> list:
 def _annotate_pending():
     """DB-narrowed candidate set for the 'annotate' stage: every fetched
     article, claim-free. Informational/coverage only — includes articles
-    'analyze' will actually claim first (they're still "pending" in the
-    honest sense: nothing has annotated them yet); _annotate_ids below is
-    where the real fetched↔fresh-live split is enforced."""
+    'analyze' will actually claim first; _annotate_ids below is where the
+    real fetched/fresh-live split is enforced."""
     from core import models as m
     return _claim_free_articles(m.Article.STAGE_FETCHED)
 
 
 def _annotate_ids(limit: int) -> list:
     """Fetched articles NOT claimed by 'analyze': explicitly backfill-tagged,
-    or aged past LIVE_ANALYZE_FRESHNESS_HOURS. The latter is a deliberate
-    fallback, not a bug — if 'analyze' can't keep up (LLM outage,
-    LIVE_LLM_ENABLED off, provider exhausted), a live article is never
-    stranded: it just annotates for free once it's no longer "fresh", same
-    as it always would have before the 'analyze' stage existed."""
+    or aged past LIVE_ANALYZE_FRESHNESS_HOURS. The latter is deliberate — if
+    'analyze' can't keep up (LLM outage, provider exhausted), the article just
+    annotates for free once it's no longer "fresh" instead of being stranded."""
     cutoff = _now() - timedelta(hours=LIVE_ANALYZE_FRESHNESS_HOURS)
     qs = _annotate_pending().order_by('-created_on').only('id', 'created_on', 'extra_data')
     ids = [a.id for a in qs.iterator() if _is_backfill(a) or a.created_on < cutoff]
@@ -203,34 +196,24 @@ def _aggregate_handler(_ids) -> int:
     return created + updated
 
 
-def _tag_pending_ids(limit: int | None) -> list:
-    from core import models as m
-    from services.workflow import event_needs_tagging
-    lookback = _now() - timedelta(hours=EVENT_STAGE_WINDOW_HOURS)
-    # DB-narrow to non-embed-tagged events (untagged / keyword-fallback / legacy);
-    # an embed pass never needs re-tagging. The Python check stays only as a
-    # legacy-list safety net over the already-narrowed set — no more full scan.
-    qs = (
-        m.Event.objects.filter(started_at__gte=lookback)
-        .exclude(topics_source='embed')
-        .only('pk', 'topics', 'topics_source')
-    )
-    ids = [e.pk for e in qs if event_needs_tagging(e)]
-    return ids[:limit] if limit else ids
-
-
 def _tag_pending_qs():
-    """DB-narrowed pending set (untagged / keyword-fallback / legacy events) —
-    mirrors _tag_pending_ids' DB predicate, minus the per-event Python check.
-    Shared by the coverage count and the age-bucket breakdown."""
+    """DB-narrowed pending set: events in the tag-repair window that aren't
+    already embed-tagged. Shared by _tag_pending_ids, the coverage count, and
+    the age-bucket breakdown."""
     from core import models as m
     lookback = _now() - timedelta(hours=EVENT_STAGE_WINDOW_HOURS)
     return m.Event.objects.filter(started_at__gte=lookback).exclude(topics_source='embed')
 
 
+def _tag_pending_ids(limit: int | None) -> list:
+    from services.workflow import event_needs_tagging
+    qs = _tag_pending_qs().only('pk', 'topics', 'topics_source')
+    ids = [e.pk for e in qs if event_needs_tagging(e)]
+    return ids[:limit] if limit else ids
+
+
 def _tag_pending_count() -> int:
-    """Cheap DB-side count for the coverage table — mirrors _tag_pending_ids'
-    DB predicate without materializing/filtering every event in Python."""
+    """Cheap DB-side count for the coverage table."""
     return _tag_pending_qs().count()
 
 

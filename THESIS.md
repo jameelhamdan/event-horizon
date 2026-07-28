@@ -19,11 +19,13 @@ event→indicator association — produced by a deterministic rule router —
 is treated strictly as an *input feature* — a hypothesis — while the supervised label is the
 *realized* price return between two observed price nodes. A walk-forward backtest with three
 ablation arms (naïve persistence, price-only, price + rule-routed events) quantifies whether
-news events add predictive value over price history alone. Final results are **to be
-determined** — the evaluation suite is implemented but has not yet been run against the
-production data; given the near-random-walk behaviour of liquid daily markets, directional
-accuracy only slightly above the naïve baseline is expected, and the contribution is therefore
-framed relative to that baseline rather than as a trading strategy. Alongside the forecasting layer, the system delivers a live geospatial event map,
+news events add predictive value over price history alone. Run against the production corpus,
+the price + rule-routed-events model did not beat its baselines: return MAE was 10.9% worse
+than always predicting zero return, and the router's top-3 symbol picks landed on the
+actually-affected symbol below the random-baseline rate. This is reported plainly as a genuine
+negative result, consistent with the near-random-walk behaviour of liquid daily markets — the
+contribution is the leakage-disciplined methodology and reproducible ablation framework, not a
+trading edge. Alongside the forecasting layer, the system delivers a live geospatial event map,
 automatic topic discovery, and a daily generated news briefing, demonstrating that a single
 ingestion-and-understanding pipeline can serve both situational-awareness and
 quantitative-forecasting use cases.
@@ -353,19 +355,31 @@ event/bar date does not exceed its as-of date, guaranteeing the absence of look-
 
 ### 12.2 Results
 
-**To be determined.** The full evaluation (walk-forward backtest over roughly two years of
-daily bars across the indicator panel, plus routing Precision@k and return-MAE reports) is
-implemented (`evaluate_forecast`, `evaluate_forecasting`) but has not yet been run against the
-production data. A preliminary development-time run of the backtest indicated directional
-accuracy and ROC-AUC only marginally above the naïve baseline, consistent with the
-near-random-walk behaviour of liquid markets; the final numbers will be reported here once the
-evaluation is executed. The honest expectation is that the event signal provides at most a
-small edge over price history alone; the value of the contribution lies in the
-leakage-disciplined methodology and the reproducible ablation framework, not in a large
-accuracy gain.
+`evaluate_forecasting` was run against the production corpus over a 365-day window
+(`results/evaluate_forecasting/forecasting_report.json`, generated 2026-07-22). The results are
+squarely in line with the honest-baseline framing this thesis commits to in advance, and in one
+respect worse than the naïve floor:
 
-*(Tables of per-arm metrics and the reliability curve are to be inserted from the backtest's
-and evaluation commands' JSON reports for the final manuscript.)*
+- **Routing precision.** Of 55 events with a measurable price reaction (|next-close return| > 1
+  trailing σ), the rule router's top-3 picks landed on the actually-affected symbol only 3.4% of
+  the time (Precision@3 = 0.034), *below* the 11.1% expected from picking 3 of 9 panel symbols
+  at random. On the subset the router did get right, directional accuracy was 0.6 — but `n=55`
+  is too small to treat that number as more than suggestive.
+- **Return MAE (1-day horizon, 12 walk-forward folds, 2,353 predictions).** The price+events
+  model's mean absolute error (0.01967) is 10.9% *worse* than always predicting zero return
+  (0.01774).
+
+Taken together, on this run the event-routing feature did not help, and the model underperformed
+the naïve baseline it was supposed to beat. This is a genuine negative result, not a
+close-to-parity one — consistent with the near-random-walk behaviour of liquid daily markets,
+but stronger than the "marginal edge" this thesis anticipated. It does not overturn the thesis's
+central claims about pipeline architecture or LLM-scope discipline, but it does mean the
+event→indicator routing rules (§8) are not yet adding forecasting value in their current form;
+see §13 for the implication and §14 for follow-up directions (routing-rule revision, per-symbol
+rather than pooled models, more training data as the backfill corpus grows).
+
+*(Per-fold breakdown and the reliability curve are available in the JSON report; a condensed
+table belongs here for the final manuscript.)*
 
 ---
 
@@ -393,10 +407,11 @@ and evaluation commands' JSON reports for the final manuscript.)*
 This thesis demonstrated that a single real-time pipeline can extract geolocated news events and
 reuse them as features for leakage-free short-horizon market forecasting, serving both a
 situational-awareness product and a quantitative study. The empirical contribution is a careful,
-baseline-anchored negative-to-marginal result that is honest about the weak predictive power of
-public news.
+baseline-anchored negative result — the current event-routing rules did not improve on price-only
+or naïve baselines — reported honestly rather than reframed as success.
 
-Future work includes: incorporating higher-frequency and alternative data; extending horizons
+Future work includes: revising or re-training the event→indicator routing rules against measured
+performance rather than fixed heuristics; incorporating higher-frequency and alternative data; extending horizons
 and the indicator panel; replacing the pooled models with per-symbol or sequence models; adding
 significance testing to the ablation comparison; and richer event modelling (causal chains,
 entity-level resolution). The LLM orchestration layer also invites study as a contribution in its
@@ -413,9 +428,12 @@ trees, calibration, geoparsing, and news-driven prediction literature.)*
 
 ## Appendix A — Indicator Panel
 
-The default forecast panel comprises five liquid, macro-sensitive instruments: Crude Oil,
-Gold, Bitcoin, an S&P 500 proxy, and EUR/USD. The panel is database-configurable; changing it
-triggers a retrain because feature columns are one-hot encoded over the active panel.
+The default forecast panel comprises four liquid, macro-sensitive instruments: Crude Oil, Gold,
+an S&P 500 proxy, and EUR/USD. Bitcoin was dropped from the forecast target set (it remains
+tracked and streamed elsewhere) because crypto volatility is not news-driven the way the rest of
+the panel is, and its inclusion diluted the event-routing signal. The panel is
+database-configurable; changing it triggers a retrain because feature columns are one-hot
+encoded over the active panel.
 
 ## Appendix B — Reproduction Commands
 

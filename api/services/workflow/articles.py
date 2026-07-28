@@ -9,6 +9,10 @@ didn't reach in time), and ``refine_articles`` (services.processing.refiner —
 second-opinion judge for annotate's low-confidence output). Selection
 predicates live in services/stages.py — these functions never decide *what*
 to run on, only *how* to persist the results.
+
+Convention shared by analyze/annotate/refine: a failed pass leaves the article's
+stage unchanged so the stage retries it, instead of stamping a degraded result
+as done; only a successful pass advances stage and stamps processed_on.
 """
 
 import logging
@@ -150,23 +154,14 @@ def analyze_live_articles(ids: list) -> int:
     translation and importance scoring are unchanged: they're local/rule-based
     regardless of backend, so they run exactly as they do in annotate_articles.
 
-    Only articles services.stages._analyze_ids actually selects (fetched
-    within LIVE_ANALYZE_FRESHNESS_HOURS, not backfill-tagged) should reach
-    this function in production; it doesn't re-check freshness itself; e.g.
-    the analyzer-eval skill deliberately calls it on chosen samples regardless
-    of age.
+    Only articles services.stages._analyze_ids actually selects (fetched within
+    LIVE_ANALYZE_FRESHNESS_HOURS, not backfill-tagged) should reach this function
+    in production; it doesn't re-check freshness itself.
 
-    A *failed* analysis (``error`` set) does NOT stamp ``processed_on`` or
-    advance ``stage`` — the article stays at 'fetched', so either this stage
-    retries it on its next 3h tick, or (once it ages past the freshness
-    window) the on-prem 'annotate' stage picks it up for free instead. A live
-    article is therefore never stranded by an LLM outage or a disabled
-    LIVE_LLM_ENABLED switch — coverage only ever gets worse in analysis
-    *quality*, never in whether an article gets analyzed at all. A
-    *successful* analysis stamps ``annotator_version`` with
-    ``settings.ANNOTATOR_VERSION``, same as annotate_articles — NOT
-    ``refined_by``, which is reserved for the refine stage's judge and stays
-    NULL here since this article was never refined.
+    A failed analysis leaves the article at 'fetched' (see module docstring), so
+    it either retries on the next 3h tick or ages into the on-prem 'annotate'
+    stage. A successful analysis stamps ``annotator_version``, same as
+    annotate_articles — never ``refined_by``, which belongs to the refine stage.
     """
     from core.models import Article
     from services.processing.analyzer import ArticleAnalyzer
@@ -263,15 +258,11 @@ def rehydrate_articles(ids: list, use_wayback: bool = False, max_workers: int = 
     remainder, but that path is globally throttled (see services/data/wayback.py)
     and turns a hours-long job into a day-long one, so it's opt-in.
 
-    Two rows are settled before any HTTP happens (cheap, no wasted fetch):
-      * an article whose stored body is **already good quality**
-        (``is_good_quality_body``) is left untouched — no re-fetch;
-      * an article from a source **known to always fail** hydration
-        (``ALWAYS_FAIL_HYDRATION_SOURCES`` — hard server-side paywalls) whose
-        body is still not good is **soft-deleted** (``is_deleted=True`` via the
-        same mechanism annotate uses for junk — hidden everywhere, kept as
-        training data, no migration), since its body is unreachable and the
-        thin stub isn't worth carrying.
+    Two cases are settled before any HTTP happens: an article whose stored body
+    is already good quality (``is_good_quality_body``) is left untouched, and an
+    article from a source known to always fail hydration
+    (``ALWAYS_FAIL_HYDRATION_SOURCES``) is soft-deleted instead of re-fetched,
+    since its body is unreachable and the thin stub isn't worth carrying.
 
     Only ``content`` is touched on the rows that ARE fetched; a link that
     returns nothing is left as-is. Does not annotate or change stage — pair it
@@ -343,15 +334,11 @@ def annotate_articles(ids: list) -> int:
     services/stages.py is the single source of truth for what needs annotating;
     this function is the id-driven executor.
 
-    A *failed* annotation (``llm_error`` set) does NOT stamp ``processed_on`` or
-    advance ``stage``: the article stays at 'fetched' so the annotate stage
-    retries it, rather than a degraded 'general'/no-location result
-    masquerading as done. A *successful* annotation advances stage to
-    'annotated' (confident) or 'refine' (queued for the judge — see
-    services/processing/refiner.py) and stamps ``annotator_version`` with
-    ``settings.ANNOTATOR_VERSION`` (see annotate_deferred_batch_task's
-    self-healing skip); either is processed, and an article that resolves no
-    location is simply terminal (never aggregates into an event).
+    A failed annotation leaves the article at 'fetched' (see module docstring).
+    A successful one advances stage to 'annotated' (confident) or 'refine'
+    (queued for the judge — see services/processing/refiner.py) and stamps
+    ``annotator_version``. An article that resolves no location is terminal —
+    it just never aggregates into an event.
     """
     from core.models import Article, ArticleDocument
     from services.data.bodies import is_junk_article
@@ -482,17 +469,15 @@ def refine_articles(ids: list) -> int:
     to stage='refined' with ``refined_on``/``refined_by`` re-stamped (the
     latter to the judging provider's name: 'zeroshot' | 'ollama' | 'cloud').
 
-    Id-driven, like annotate_articles: it does NOT filter by current stage, so
-    it can re-refine an already-refined (or even already-annotated) article on
-    request — e.g. to re-judge with a different REFINE_PROVIDER, or to redo a
-    judgment now considered wrong. The refine *stage*'s own automatic dispatch
-    only ever passes ids selected by stages._refine_pending() (stage='refine'
-    only); this function is the shared executor for both that scheduled path
-    and any manual/admin re-refine.
+    Id-driven, like annotate_articles: it does not filter by current stage, so
+    it can re-refine an already-refined (or annotated) article on request — e.g.
+    to re-judge with a different REFINE_PROVIDER. The refine stage's automatic
+    dispatch only passes ids from stages._refine_pending() (stage='refine'
+    only); this function is the shared executor for both that path and manual
+    re-refine.
 
-    A None verdict (judge unavailable/failed) leaves the article at its
-    current stage unchanged so a later retry can pick it up again. Returns the
-    number of articles refined.
+    A None verdict (judge unavailable/failed) leaves the article's stage
+    unchanged so a later retry can pick it up. Returns the number refined.
     """
     from core.models import Article
     from services.processing.refiner import LLMRefiner

@@ -1,8 +1,7 @@
 """Forecast API views — model-backed (event-fused symbol prediction).
 
 Reads the latest ``Forecast`` rows per (symbol, horizon), plus a rolling accuracy/calibration
-summary from scored forecasts. Forecasts are produced by ``run_forecast_task``; if none exist
-yet (models not trained / no backfill), the list endpoints return an empty result set.
+summary from scored forecasts. Forecasts are produced by ``run_forecast_task``.
 """
 import hashlib
 import json
@@ -55,6 +54,26 @@ class ForecastLatestView(APIView):
         return Response({'results': data, 'count': len(data)})
 
 
+def _accuracy_aggregates(qs, want_history: bool):
+    """Per-horizon {scored, correct, sq_err} totals, plus a per-horizon weekly
+    {scored, correct} breakdown (ISO-week start date → totals) if want_history."""
+    agg: dict[int, dict] = {}
+    weekly: dict[int, dict[str, dict]] = {}
+    for f in qs:
+        a = agg.setdefault(f.horizon_days, {'scored': 0, 'correct': 0, 'sq_err': 0.0})
+        a['scored'] += 1
+        a['correct'] += 1 if f.is_correct else 0
+        realized_up = 1.0 if (f.realized_change_pct or 0) > 0 else 0.0
+        a['sq_err'] += (f.proba_up - realized_up) ** 2
+        if want_history and f.as_of_date:
+            d = f.as_of_date
+            week = (d - timedelta(days=d.weekday())).date().isoformat()
+            w = weekly.setdefault(f.horizon_days, {}).setdefault(week, {'scored': 0, 'correct': 0})
+            w['scored'] += 1
+            w['correct'] += 1 if f.is_correct else 0
+    return agg, weekly
+
+
 class ForecastAccuracyView(APIView):
     """
     GET /api/forecasts/accuracy/
@@ -75,22 +94,7 @@ class ForecastAccuracyView(APIView):
             qs = qs.filter(symbol=symbol)
 
         want_history = request.query_params.get('history') == '1'
-
-        agg: dict[int, dict] = {}
-        # horizon → ISO-week start date → {scored, correct}
-        weekly: dict[int, dict[str, dict]] = {}
-        for f in qs:
-            a = agg.setdefault(f.horizon_days, {'scored': 0, 'correct': 0, 'sq_err': 0.0})
-            a['scored'] += 1
-            a['correct'] += 1 if f.is_correct else 0
-            realized_up = 1.0 if (f.realized_change_pct or 0) > 0 else 0.0
-            a['sq_err'] += (f.proba_up - realized_up) ** 2
-            if want_history and f.as_of_date:
-                d = f.as_of_date
-                week = (d - timedelta(days=d.weekday())).date().isoformat()
-                w = weekly.setdefault(f.horizon_days, {}).setdefault(week, {'scored': 0, 'correct': 0})
-                w['scored'] += 1
-                w['correct'] += 1 if f.is_correct else 0
+        agg, weekly = _accuracy_aggregates(qs, want_history)
 
         results = []
         for horizon, a in sorted(agg.items()):

@@ -57,7 +57,7 @@ def _active_rows() -> list:
 
 
 def get_panel_symbols() -> list[str]:
-    """Forecasting target symbols (``is_forecast=True``). Falls back to the 5 base symbols."""
+    """Forecasting target symbols (``is_forecast=True``). Falls back to the 4 base symbols."""
     try:
         from core.models import MarketSymbol
 

@@ -39,10 +39,10 @@ def refresh_topics() -> int:
     Returns the number of active current topics after the refresh.
     """
     from core.models import Topic, EventCategory
-    from services.topics.scraper import TopicScraper
+    from services.topics.scraper import scrape_all_topics
     from services.topics._dates import parse_approximate_date
 
-    scraped = TopicScraper().scrape_all()
+    scraped = scrape_all_topics()
     if not scraped:
         logger.warning('[topics] Scrape returned no topics — skipping upsert')
         return 0
@@ -133,8 +133,8 @@ def refresh_topics() -> int:
         t.is_current = False
         if t.ended_at is None:
             t.ended_at = now
-        t.save(update_fields=['is_current', 'ended_at'])
     if stale_topics:
+        Topic.objects.bulk_update(stale_topics, ['is_current', 'ended_at'], batch_size=500)
         logger.info('[topics] Marked %d topic(s) as no longer current', len(stale_topics))
 
     if new_slugs:
@@ -167,15 +167,17 @@ def prune_stale_topics(stale_days: int | None = None) -> int:
     for ev in Event.objects.filter(started_at__gte=cutoff).only('topic_slugs'):
         fresh.update(ev.topic_slugs or [])
 
-    demoted = 0
+    to_demote = []
     for topic in Topic.objects.filter(is_active=True):
         if not topic.is_top_level or topic.is_pinned or topic.slug in fresh:
             continue
         if topic.started_at and topic.started_at >= cutoff:
             continue
         topic.is_top_level = False
-        topic.save(update_fields=['is_top_level'])
-        demoted += 1
+        to_demote.append(topic)
+    if to_demote:
+        Topic.objects.bulk_update(to_demote, ['is_top_level'], batch_size=500)
+    demoted = len(to_demote)
     if demoted:
         logger.info('[topics] pruned %d stale topic(s) from header — no events in %dd', demoted, stale_days)
     return demoted
@@ -347,7 +349,7 @@ def _enrich_topics(topics: list) -> list:
 
 def _update_topic_event_counts(topics: list) -> None:
     """Recount event_count, compute topic_score, and auto-set is_top_level."""
-    from core.models import Event
+    from core.models import Event, Topic
 
     now = timezone.now()
     window_7d = now - timedelta(hours=168)
@@ -372,6 +374,7 @@ def _update_topic_event_counts(topics: list) -> None:
                 if prev is None or event.started_at > prev:
                     slug_latest[slug] = event.started_at
 
+    to_update = []
     for topic in topics:
         slug = topic.slug
         new_count = slug_count.get(slug, 0)
@@ -407,7 +410,10 @@ def _update_topic_event_counts(topics: list) -> None:
             topic.event_count = new_count
             topic.topic_score = score
             topic.is_top_level = new_top_level
-            topic.save(update_fields=['event_count', 'topic_score', 'is_top_level'])
+            to_update.append(topic)
+
+    if to_update:
+        Topic.objects.bulk_update(to_update, ['event_count', 'topic_score', 'is_top_level'], batch_size=500)
 
 
 def retroactive_tag_topic(slug: str, lookback_hours: int = 72) -> int:
