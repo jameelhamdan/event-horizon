@@ -34,12 +34,9 @@ class ArticleSerializer(serializers.ModelSerializer):
 
 
 class HistoricalArticleSerializer(serializers.ModelSerializer):
-    """Staff-only, full-fidelity Article read — internal tooling only (see
-    api/views/articles.py). Unlike ArticleSerializer (the public map's
-    stripped-down shape), this exposes pipeline-internal fields (content,
-    sub_category, stage, refined_by) so eval/analysis scripts can read
-    already-ingested articles as production ground truth instead of
-    live-fetching — see .claude/skills/pipeline-eval-live."""
+    """Full-fidelity Article read for internal eval/analysis tooling — includes
+    pipeline-internal fields (content, sub_category, stage, refined_by) that the
+    public ArticleSerializer omits. See api/views/articles.py."""
     id = serializers.CharField(read_only=True)
 
     class Meta:
@@ -227,7 +224,7 @@ class ForecastSerializer(serializers.ModelSerializer):
             'id', 'symbol', 'stream_key', 'generated_at', 'as_of_date', 'horizon_days',
             'direction', 'proba_up', 'predicted_change_pct', 'predicted_price',
             'band_low', 'band_high', 'confidence', 'current_value',
-            'router_source', 'model_version',
+            'router_source', 'model_version', 'rationale',
             'realized_direction', 'realized_change_pct', 'is_correct', 'scored_at',
         ]
 

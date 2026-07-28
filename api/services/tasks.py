@@ -33,10 +33,8 @@ logger = logging.getLogger(__name__)
 def _log_task(func):
     """Log a task's start, duration, and outcome (result or exception).
 
-    TaskRun (core.models, updated by services/queue.py's Celery signal handlers)
-    already tracks queued/running/success/failed in the DB, but a log line gives
-    an operator tailing logs a starting timestamp and a running duration to
-    notice "this has been going for way longer than usual" well before that.
+    TaskRun already tracks status in the DB; this just gives operators tailing
+    logs a live duration signal.
     """
     @functools.wraps(func)
     def wrapper(*args, **kwargs):
@@ -58,14 +56,10 @@ _RETRY_KW = dict(autoretry_for=(Exception,), retry_backoff=True, retry_kwargs={'
 
 BOOTSTRAP_ARTICLE_YEARS = 1
 
-# One backfill_day_chunk_task covers one day × this many sources. Sized so the
-# worst case (sitemap discovery for each source + body-fetch + NLP processing
-# for up to BACKFILL_CHUNK_SIZE × top_n articles) stays comfortably inside the
-# heavy-backfill queue's existing 600s/10min default time limit
-# (CELERY_QUEUE_TIME_LIMITS) — no per-call job_timeout override needed.
-# BACKFILL_CHUNK_DEADLINE_SECONDS is a wall-clock cutoff passed into
-# HistoricalBackfillService well inside that hard limit, so the task can exit
-# cleanly with partial results instead of relying solely on Celery's SIGKILL.
+# One backfill_day_chunk_task covers one day × this many sources — sized to stay
+# inside the heavy-backfill queue's time limit. The deadline below is a wall-clock
+# cutoff passed into HistoricalBackfillService so the task exits cleanly with
+# partial results instead of relying on Celery's SIGKILL.
 BACKFILL_CHUNK_SIZE = 3
 BACKFILL_CHUNK_DEADLINE_SECONDS = 480
 # Backfill resume checkpoints (Redis SET) expire after this long — an abandoned
@@ -108,7 +102,7 @@ def run_stage_chunk_task(stage_name: str, ids: list | None = None) -> int:
     return run_chunk(stage_name, ids)
 
 
-# ── Configurationless first-load bootstrap (WA4) ─────────────────────────────────
+# ── Configurationless first-load bootstrap ───────────────────────────────────────
 
 @shared_task
 def bootstrap_initial_data_task(force: bool = False) -> int:
@@ -237,17 +231,14 @@ def run_stream_task(name: str) -> int:
     return run_stream(name)
 
 
-# ── Health monitoring (A1 / A5) ─────────────────────────────────────────────────
+# ── Health monitoring ────────────────────────────────────────────────────────────
 
 @shared_task
 def pipeline_health_task() -> dict:
-    """Warn when pipeline outputs go stale. Warnings go to logs (Sentry / log
-    alerts); the full report is also persisted to Redis and rendered on the
-    admin dashboard's Health section.
-
-    Covers the highest-risk silent failures (A1): no fetched articles, stale stream
-    data on undocumented APIs, and — the single-source topic risk (A5) — zero current
-    topics, which means the Wikipedia scraper has likely broken.
+    """Warn when pipeline outputs go stale: no fetched articles, stale stream data,
+    zero current topics (the Wikipedia scraper likely broke), stalled stages, or
+    an LLM provider outage. Warnings go to logs; the full report is also persisted
+    to Redis and rendered on the admin dashboard's Health section.
     """
     import logging
     from django.conf import settings
@@ -273,7 +264,7 @@ def pipeline_health_task() -> dict:
     if settings.STREAM_EARTHQUAKE_ENABLED:
         _check_stale(core_models.EarthquakeRecord, 'occurred_at', 360, 'earthquakes')
 
-    # A5: Wikipedia is the only topic source — zero current topics ⇒ likely broken.
+    # Wikipedia is the only topic source — zero current topics ⇒ likely broken.
     current_topics = core_models.Topic.objects.filter(is_current=True).count()
     report['current_topics'] = current_topics
     if current_topics == 0:
@@ -305,12 +296,9 @@ def pipeline_health_task() -> dict:
             )
     report['stages'] = stages_report
 
-    # LLM provider health: a provider that is still being *attempted* but hasn't
-    # returned a single success recently is an upstream outage (e.g. Cerebras
-    # serving no completions, or Groq erroring hard) that the provider table on
-    # the dashboard shows only as a quiet stat. Surfaced here so it fires a
-    # warning like stage staleness does, rather than being buried. Uses the
-    # per-provider Redis call stats written by services.llm._record_llm_call.
+    # LLM provider health: a provider still being attempted but with no recent
+    # success is an upstream outage. Uses the per-provider Redis call stats
+    # written by services.llm._record_llm_call.
     window_h = getattr(settings, 'LLM_PROVIDER_HEALTH_WINDOW_HOURS', 3)
     providers_report: dict = {}
     try:
@@ -423,11 +411,9 @@ def backfill_history_task(
     while debugging the probe itself). Sources dropped this way are reported
     under ``skipped_sources`` rather than silently disappearing.
 
-    This makes the dispatcher itself do one blocking HTTP round-trip per
-    source before it enqueues anything — previously pure enqueue, no I/O. Only
-    safe because this task runs on the ``bulk`` queue (long one-shot jobs, 1
-    worker); don't reuse this dispatcher pattern on a queue sized for
-    fast/non-blocking work.
+    The preflight probe means this dispatcher does blocking HTTP per source
+    before enqueueing anything — only safe on the ``bulk`` queue (long one-shot
+    jobs, 1 worker), not on a queue sized for fast/non-blocking work.
 
     Returns {'days': int, 'sources': int, 'chunks_dispatched': int, 'skipped_sources': list[str]}.
     """
@@ -890,12 +876,8 @@ def resume_deferred_backfill_task() -> dict:
 
 PRIORITY_BACKFILL_BATCH_TAG = 'fc_train_2026_07'  # keep in sync with migrations/core/0026
 PRIORITY_BACKFILL_TRAIN_WINDOW_DAYS = 540 + 60     # FORECAST_TRAIN_WINDOW_DAYS + buffer
-# Deliberately small and NOT tied to services/stages.py annotate chunk_size
-# (was 8/8 when both ran on the same shared 'heavy' queue and interleaving
-# with live traffic mattered; annotate now runs on its own heavy-live queue,
-# fully isolated from this cohort's heavy-backfill dispatch, so there's no
-# interleaving concern left — kept small purely to bound heavy-backfill's
-# single-concurrency job duration).
+# Bounds heavy-backfill's single-concurrency job duration — not tied to
+# services/stages.py's annotate chunk_size.
 PRIORITY_BACKFILL_DISPATCH_BATCH_SIZE = 8
 
 
@@ -905,23 +887,14 @@ def advance_priority_backfill_task() -> dict:
     backfill: migrations/core/0025-0026 tag a 10k-article cohort
     (Article.priority_backfill_batch=PRIORITY_BACKFILL_BATCH_TAG) and dispatch
     its annotate pass; this task takes it the rest of the way — refine-healing,
-    then the aggregate sweep — unattended, once each phase is actually ready,
-    instead of requiring someone to notice a drain and manually deploy the next
-    step. A separate migration per phase, each gated on manually noticing the
-    previous one had drained, is exactly the sort of thing that silently
-    stalls for weeks if nobody's watching closely.
+    then the aggregate sweep — unattended, once each phase is actually ready.
 
-    Why not just call reprocess_corpus_task(scope='unfinished') on a timer —
-    it already dispatches the same three operations (fetched->annotate,
-    refine->heal, re-aggregate). Two differences that matter here: it selects
-    by date range, not by BATCH_TAG, so it can't target just this cohort
-    without also sweeping in unrelated articles; and it fires all three
-    dispatches in the same pass with best-effort ordering only (its own
-    docstring: aggregate can dispatch before annotate/refine finish) — fine
-    for its use case, wrong for this one, where aggregate must not cluster
-    the cohort on incomplete category/geo/intensity values. This task is
-    strictly sequential: it won't touch refine until annotate's fetched-count
-    is 0, and won't aggregate until refine's is 0 too.
+    Unlike reprocess_corpus_task(scope='unfinished'), which dispatches the same
+    three operations but selects by date range and only best-effort-orders them,
+    this task targets just this cohort (by BATCH_TAG) and is strictly sequential:
+    it won't touch refine until annotate's fetched-count is 0, and won't aggregate
+    until refine's is 0 too — aggregate must not cluster the cohort on incomplete
+    category/geo/intensity values.
 
     State machine per tick, one branch fires (checked in pipeline order):
       1. Cohort not tagged yet (0026 hasn't been deployed/applied) -> no-op.
@@ -1058,7 +1031,7 @@ def run_forecast_task() -> int:
     from django.conf import settings
     if not settings.FORECAST_ENABLED:
         return 0
-    from services.forecasting import features, model
+    from services.forecasting import features, model, rationale as rationale_svc
     from services.market_symbols import get_symbol_meta
     from core import models as core_models
 
@@ -1069,17 +1042,26 @@ def run_forecast_task() -> int:
     now = datetime.now(dt_timezone.utc)
     router = settings.FORECAST_ROUTER
     rows = []
+    # Rationale is per symbol, not per horizon — the driving events don't
+    # depend on horizon, so generate it once per symbol and reuse across both.
+    rationale_by_symbol: dict[str, str] = {}
     for h in settings.FORECAST_HORIZONS_DAYS:
         for p in model.predict(fm, h):
-            stream_key = symbol_meta.get(p['symbol'], ('', ''))[0]
+            symbol = p['symbol']
+            stream_key = symbol_meta.get(symbol, ('', ''))[0]
+            if symbol not in rationale_by_symbol:
+                top_events = rationale_svc.top_events_for_symbol(symbol, p['as_of_date'])
+                rationale_by_symbol[symbol] = rationale_svc.generate_rationale(
+                    symbol, p['direction'], p['predicted_change_pct'], top_events,
+                )
             rows.append(core_models.Forecast(
-                symbol=p['symbol'], stream_key=stream_key, generated_at=now,
+                symbol=symbol, stream_key=stream_key, generated_at=now,
                 as_of_date=p['as_of_date'], horizon_days=h, direction=p['direction'],
                 proba_up=p['proba_up'], predicted_change_pct=p['predicted_change_pct'],
                 predicted_price=p['predicted_price'], band_low=p['band_low'],
                 band_high=p['band_high'], confidence=p['confidence'],
                 current_value=p['current_value'], router_source=router,
-                model_version=p['model_version'],
+                model_version=p['model_version'], rationale=rationale_by_symbol[symbol],
             ))
     if rows:
         core_models.Forecast.objects.bulk_create(rows)
@@ -1118,17 +1100,23 @@ def adjust_source_weights_task() -> int:
         for aid in (article_ids or [])
     }
 
+    # Same rationale as the event-article-id set above: one query for every
+    # enabled source's recent articles, grouped in Python, instead of one per source.
+    enabled_codes = [s.code for s in sources if not s.weight_locked]
+    articles_by_source: dict[str, list] = {code: [] for code in enabled_codes}
+    for source_code, article_id in (
+        core_models.Article.objects.filter(source_code__in=enabled_codes, created_on__gte=cutoff)
+        .values_list('source_code', 'id')
+        .iterator(chunk_size=5000)
+    ):
+        articles_by_source[source_code].append(article_id)
+
     adjusted = 0
     for source in sources:
         if source.weight_locked:
             continue
 
-        source_article_ids = list(
-            core_models.Article.objects.filter(
-                source_code=source.code,
-                created_on__gte=cutoff,
-            ).values_list('id', flat=True)
-        )
+        source_article_ids = articles_by_source[source.code]
         total = len(source_article_ids)
         if total < 10:
             continue

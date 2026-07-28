@@ -246,6 +246,7 @@ export interface Forecast {
   current_value: number | null
   router_source: string
   model_version: string
+  rationale: string
   realized_direction: ForecastDirection | null
   realized_change_pct: number | null
   is_correct: boolean | null

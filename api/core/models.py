@@ -15,11 +15,9 @@ class AliveMongoManager(MongoManager):
 
     def get_queryset(self):
         # exclude(is_deleted=True), NOT filter(is_deleted=False): in MongoDB the
-        # latter ({is_deleted: false}) does not match documents where the field
-        # is ABSENT, which would hide every pre-migration article until each was
-        # rewritten. `$ne: true` matches absent-or-false, so the field
-        # materializes lazily as (deferred) annotate writes it — no backfill,
-        # no slow deploy.
+        # latter ({is_deleted: false}) doesn't match documents where the field is
+        # ABSENT, which would hide every pre-migration article. `$ne: true`
+        # matches absent-or-false.
         return super().get_queryset().exclude(is_deleted=True)
 
 
@@ -258,15 +256,9 @@ class Article(models.Model):
             # Dashboard activity chart: month-range filter on published_on, then
             # sort+limit by importance_score to fetch the top N per month.
             models.Index(fields=['published_on', 'importance_score'], name='core_article_pub_imp_idx'),
-            # id's only other index is the auto-generated unique constraint,
-            # which is a *partial* index (partialFilterExpression id:$type
-            # string — django-mongodb-backend's standard null-handling for a
-            # unique field). Mongo's planner can't turn an id__in(...) query
-            # into tight bounds against a partial index — confirmed locally
-            # that even .hint()-forcing it produces an unbounded [MinKey,
-            # MaxKey] index scan, no better than COLLSCAN. This plain,
-            # non-partial index is what id__in batch lookups (e.g.
-            # annotate_deferred_batch_task) actually seek against.
+            # id's auto-generated unique index is partial (django-mongodb-backend's
+            # null-handling), so Mongo can't use it for id__in(...) bounds — this
+            # plain index is what batch lookups actually seek against.
             models.Index(fields=['id'], name='core_article_id_plain_idx'),
             # Priority-backfill cohort lookups (migrations/core/0025-0028).
             models.Index(fields=['priority_backfill_batch'], name='core_article_prio_batch_idx'),
@@ -465,6 +457,7 @@ class Forecast(models.Model):
     # Provenance
     router_source        = models.CharField(max_length=8, default='rules')  # llm/rules
     model_version        = models.CharField(max_length=64, blank=True)
+    rationale            = models.TextField(blank=True, default='')  # plain-English driver summary — services/forecasting/rationale.py
 
     # Realized outcome (scoring)
     realized_direction   = models.CharField(max_length=8, null=True, blank=True)
@@ -789,19 +782,13 @@ class RuntimeConfig(models.Model):
     directly) so there is always exactly one to read and mutate.
     """
 
-    # Master LLM switches. The annotate stage is always fully on-prem and is
-    # NOT gated by either flag. live_llm_enabled gates the 'analyze' stage
-    # (full cloud-LLM analysis of freshly-fetched live articles, every 3h) and
-    # also pauses the refine stage when REFINE_PROVIDER is an actual LLM
-    # ('ollama'/'cloud') — see services/stages.py::_live_llm_enabled /
-    # _refine_enabled; the default 'zeroshot' judge and annotation itself keep
-    # running regardless. When live_llm_enabled is off, live articles aren't
-    # stranded — they fall through to the free on-prem annotate stage once
-    # they age past LIVE_ANALYZE_FRESHNESS_HOURS (services/stages.py).
-    # backfill_llm_enabled pauses historical-backfill annotation entirely
-    # (fetch/save still happens, annotation is deferred) — see
-    # services/tasks.py::backfill_day_chunk_task. The flag is read at
-    # execution time in both cases (no restart needed).
+    # Master LLM switches. The annotate stage is always fully on-prem and isn't
+    # gated by either flag. live_llm_enabled gates the 'analyze' stage and the
+    # refine stage's LLM providers ('ollama'/'cloud') — the default 'zeroshot'
+    # judge keeps running regardless. When off, live articles fall through to
+    # the free on-prem annotate stage once they age past
+    # LIVE_ANALYZE_FRESHNESS_HOURS. backfill_llm_enabled pauses historical-
+    # backfill annotation entirely (fetch/save still happens, annotation defers).
     live_llm_enabled = models.BooleanField(default=True)       # 'analyze' stage + refine's LLM providers
     backfill_llm_enabled = models.BooleanField(default=True)   # historical backfill annotation
 
@@ -856,11 +843,8 @@ class ArticleFeatures:
     llm_data: dict          # annotation summary — stored in article.extra_data['llm']
     translations: dict      # i18n subdocument — stored in article.translations
     llm_usage: dict         # {provider, ...} — provenance of the annotation
-    confidence: float = 1.0  # classifier confidence [0, 1] — the caller (services.
-    # workflow.articles) compares this against NLPAnnotator.ESCALATE_BELOW to
-    # decide whether Article.stage becomes 'annotated' or 'refine'. Deciding
-    # the *stage* is a pipeline-orchestration concern, not an annotation one —
-    # NLPAnnotator reports confidence and stays free of any Article import.
+    confidence: float = 1.0  # classifier confidence [0, 1] — services.workflow.articles
+    # compares this against NLPAnnotator.ESCALATE_BELOW to decide 'annotated' vs 'refine'.
     llm_error: str | None = None  # set when annotation failed — see mark_stage('annotate')
 
 

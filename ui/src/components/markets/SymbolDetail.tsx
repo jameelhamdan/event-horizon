@@ -4,10 +4,10 @@ import { useEffect, useMemo, useState } from "react"
 import {
   ResponsiveContainer, ComposedChart, Area, Line, Bar, Scatter, XAxis, YAxis, Tooltip, CartesianGrid,
 } from "recharts"
-import { fetchPriceHistory, fetchPriceBars } from "../../api/streams"
+import { fetchPriceHistory, fetchPriceBars, fetchForecasts } from "../../api/streams"
 import { useLanguage } from "../../contexts/LanguageContext"
 import { eventTime, symbolWeight } from "../../lib/pressure"
-import type { StreamKey, PricePoint, EventSummary } from "../../types"
+import type { StreamKey, PricePoint, EventSummary, Forecast } from "../../types"
 
 function fmtValue(v: number, streamKey: StreamKey): string {
   if (streamKey === "forex") return v.toFixed(4)
@@ -32,6 +32,15 @@ interface EventMarker {
   weight: number
   title: string
   size: number
+}
+
+interface ChartPoint {
+  t: number
+  value?: number
+  volume?: number | null
+  /** Forecast forward projection — set on the last real point (anchor) and the future point. */
+  projection?: number
+  band?: [number, number]
 }
 
 // TradingView-style news flags: each routed event pinned on the price line at its event time,
@@ -92,8 +101,20 @@ export default function SymbolDetail({ symbol, streamKey, name, days, events = [
   const [data, setData] = useState<PricePoint[]>([])
   const [resolvedName, setResolvedName] = useState<string | undefined>(name)
   const [loading, setLoading] = useState(true)
+  const [forecast, setForecast] = useState<Forecast | null>(null)
 
   useEffect(() => { setResolvedName(name) }, [name, symbol])
+
+  // Latest 1-day forecast for the selected symbol — drawn as a forward
+  // projection + confidence band on the same chart as the price history,
+  // so the "why it moved" and "what's next" signals aren't two separate charts.
+  useEffect(() => {
+    let cancelled = false
+    fetchForecasts({ symbol, horizon: 1 })
+      .then((res) => { if (!cancelled) setForecast(res.results[0] ?? null) })
+      .catch(() => { if (!cancelled) setForecast(null) })
+    return () => { cancelled = true }
+  }, [symbol])
 
   useEffect(() => {
     let cancelled = false
@@ -155,6 +176,29 @@ export default function SymbolDetail({ symbol, streamKey, name, days, events = [
   const gradientId = `grad-${symbol.replace(/[^a-zA-Z0-9]/g, "")}`
   const markers = useMemo(() => buildMarkers(events, symbol, data, lang), [events, symbol, data, lang])
 
+  // Real price history plus one forward point carrying the forecast's projected
+  // price + confidence band — `value` is left unset on that point so the solid
+  // price line stops at "today" and only the dashed projection continues.
+  const chartData: ChartPoint[] = useMemo(() => {
+    const pts: ChartPoint[] = data.map((p) => ({ t: p.t, value: p.value, volume: p.volume }))
+    if (forecast && forecast.predicted_price != null && pts.length > 0) {
+      const last = pts[pts.length - 1]
+      last.projection = last.value
+      const future = new Date(forecast.as_of_date)
+      future.setDate(future.getDate() + forecast.horizon_days)
+      pts.push({
+        t: future.getTime(),
+        projection: forecast.predicted_price,
+        band: forecast.band_low != null && forecast.band_high != null
+          ? [forecast.band_low, forecast.band_high]
+          : undefined,
+      })
+    }
+    return pts
+  }, [data, forecast])
+  const projColor = forecast?.direction === "up" ? "#52c8a0"
+    : forecast?.direction === "down" ? "#e05252" : "#888899"
+
   return (
     <section className="flex min-w-0 flex-col overflow-hidden rounded-lg border border-app-border bg-app-surface">
       <header className="flex flex-wrap items-end justify-between gap-x-4 gap-y-1 border-b border-app-border px-4 py-3">
@@ -198,7 +242,7 @@ export default function SymbolDetail({ symbol, streamKey, name, days, events = [
           <div className="flex h-[340px] items-center justify-center text-xs text-app-text-muted">{t.priceNoHistory}</div>
         ) : (
           <ResponsiveContainer width="100%" height={340}>
-            <ComposedChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 8 }} syncId="market-detail" syncMethod="value">
+            <ComposedChart data={chartData} margin={{ top: 8, right: 8, bottom: 0, left: 8 }} syncId="market-detail" syncMethod="value">
               <defs>
                 <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
                   <stop offset="0%" stopColor={lineColor} stopOpacity={0.25} />
@@ -231,6 +275,19 @@ export default function SymbolDetail({ symbol, streamKey, name, days, events = [
                   shape={MarkerShape} isAnimationActive={false}
                 />
               )}
+              {forecast?.band_low != null && forecast?.band_high != null && (
+                <Area
+                  yAxisId="price" dataKey="band" stroke="none"
+                  fill={projColor} fillOpacity={0.15} isAnimationActive={false}
+                />
+              )}
+              {forecast && (
+                <Line
+                  yAxisId="price" type="monotone" dataKey="projection" stroke={projColor}
+                  strokeWidth={1.75} strokeDasharray="5 4" dot={{ r: 3 }}
+                  connectNulls isAnimationActive={false}
+                />
+              )}
               <Tooltip
                 contentStyle={{ background: "#0f0f13", border: "1px solid #2a2a35", borderRadius: 6, fontSize: "0.72rem" }}
                 labelStyle={{ color: "#888899" }}
@@ -239,7 +296,9 @@ export default function SymbolDetail({ symbol, streamKey, name, days, events = [
                 formatter={(val, n) =>
                   n === "value"
                     ? [fmtValue(Number(val), streamKey), symbol]
-                    : [String(val), t.priceVolume]
+                    : n === "projection"
+                      ? [fmtValue(Number(val), streamKey), t.forecastProjection]
+                      : [String(val), t.priceVolume]
                 }
               />
             </ComposedChart>
@@ -247,6 +306,23 @@ export default function SymbolDetail({ symbol, streamKey, name, days, events = [
         )}
         {markers.length > 0 && (
           <p className="mt-1 px-1 text-[0.65rem] text-app-text-muted">{t.markerLegend}</p>
+        )}
+        {forecast && (
+          <div className="mt-2 rounded-md border border-app-border bg-app-bg/40 px-2.5 py-2">
+            <p className="text-[0.72rem] font-medium tabular-nums" style={{ color: projColor }}>
+              {forecast.direction === "up" ? "▲" : forecast.direction === "down" ? "▼" : "→"}{" "}
+              {forecast.predicted_change_pct >= 0 ? "+" : ""}
+              {forecast.predicted_change_pct.toFixed(2)}%{" "}
+              <span className="text-app-text-muted">
+                ({t.forecastProbUp} {(forecast.proba_up * 100).toFixed(0)}%, {forecast.horizon_days}d)
+              </span>
+            </p>
+            {forecast.rationale && (
+              <p className="mt-1 text-[0.72rem] italic leading-snug text-app-text-muted">
+                {forecast.rationale}
+              </p>
+            )}
+          </div>
         )}
       </div>
     </section>
