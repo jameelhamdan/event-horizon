@@ -149,7 +149,49 @@ services:
     # memory held beyond what's actually in use), so the extra concurrency
     # and headroom cost nothing while heavy-backfill is quiet and pay for
     # themselves the next time a large reprocess/backfill run needs it.
-    command: sh -c "celery -A app worker -Q heavy-backfill --concurrency=3 --pool=prefork -O fair --max-tasks-per-child=500 --max-memory-per-child=2200000 -n heavy-backfill@%h"
+    # 2026-07-27 tuning history:
+    #   OMP/MKL 2->1 first: with heavy-refine's concurrency=4 bump also
+    #   active, backfill(3)+refine(4) at 2 threads/process each ran
+    #   concurrently during the reprocess_apr2024_apr2026 job at 3x2 + 4x2 =
+    #   14 native compute threads on a 6-physical-core host (load avg
+    #   ~14/12) — a livelock: cache/scheduler thrashing pushed every
+    #   16-article zero-shot chunk past the 1200s soft time limit, so
+    #   SoftTimeLimitExceeded killed each one mid-flight and returned 0
+    #   processed articles for hours.
+    #   OMP/MKL 1 alone overcorrected: contention was gone (0 timeouts) but
+    #   each task now ran fully serialized — one 16-article dual-ensemble
+    #   refine chunk took 9+ minutes and climbing, because matmul-heavy
+    #   transformer inference actually benefits from >1 thread and there was
+    #   no contention left to justify starving it. Rebalanced instead of
+    #   just reverting: concurrency 3->2 + threads 1->2 keeps this queue's
+    #   worst case at 2x2=4 threads (down from the original 3x2=6), leaving
+    #   more headroom for heavy-refine's own 2x2=4 below (combined worst case
+    #   8 threads, comfortably under the 6-physical-core/12-logical budget)
+    #   while giving each task 2 threads instead of 1 for real per-chunk
+    #   speed. services/processing/refiner.py's smaller zero-shot sub-batches
+    #   + self-imposed wall-clock deadline (_ZEROSHOT_DEADLINE_SECONDS)
+    #   remain the actual backstop against any future contention spike.
+    # 2026-07-27 deadline push: concurrency 2->4. backfill (single-model
+    # annotate) is the volume driver for the reprocess_apr2024_apr2026 job and
+    # has been running clean at concurrency=2 (no timeouts, ~99% CPU/process,
+    # no thrashing) — doubling it trades some of heavy-refine's headroom
+    # (dropped 2->1 below, since refine is a quality-only pass that doesn't
+    # gate training-data volume — see services/forecasting/features.py,
+    # Event-based, no Article.stage filter) for faster backlog drain ahead of
+    # a hard deadline. Safety net if this does reintroduce contention:
+    # services/processing/refiner.py's classify_zeroshot now bails out with
+    # partial results after _ZEROSHOT_DEADLINE_SECONDS instead of racing the
+    # 1200s hard kill for zero output, so worst case is degraded throughput,
+    # not the original livelock.
+    # 2026-07-27 emergency correction (OMP/MKL 2->1) applied, then partially
+    # reverted minutes later: the load-avg-14-15 spike that caused backfill's
+    # SoftTimeLimitExceeded burst coincided with heavy-backfill, heavy-refine,
+    # AND heavy-embed all restarting (model reload) within the same few
+    # minutes — a transient pile-up, not a sustained tax. heavy-live's own
+    # CPU share is dominated by 'analyze' (9 of 10 tasks/3h), which is cloud-
+    # LLM-bound (30-500s durations, almost entirely network wait, not local
+    # CPU) — confirmed genuinely light. Restored to 2 threads/process.
+    command: sh -c "celery -A app worker -Q heavy-backfill --concurrency=4 --pool=prefork -O fair --max-tasks-per-child=500 --max-memory-per-child=2200000 -n heavy-backfill@%h"
     environment:
       - TOKENIZERS_PARALLELISM=false
       - OMP_NUM_THREADS=2
@@ -208,7 +250,34 @@ services:
     # nothing day-to-day and only trades against heavy-live during a
     # simultaneous live-traffic burst (accepted, same as heavy-backfill's
     # oversubscription below).
-    command: sh -c "celery -A app worker -Q heavy-refine --concurrency=4 --pool=prefork -O fair --max-tasks-per-child=500 --max-memory-per-child=2400000 -n heavy-refine@%h"
+    # 2026-07-27 tuning history — see worker-heavy-backfill's comment above
+    # for the full story (livelock at 4x2 threads -> overcorrected to
+    # 4x1 -> rebalanced here). This queue runs the heaviest single workload
+    # (dual zero-shot ensemble, deberta-v3 + bge-m3), so its concurrency
+    # comes down the most: 4->2, threads 1->2. Worst case 2x2=4 threads,
+    # combined with heavy-backfill's 2x2=4 for a safe 8-thread ceiling
+    # between the two queues that were actually colliding, while each
+    # individual chunk gets real per-task parallelism back instead of full
+    # serialization.
+    # 2026-07-27 deadline push: concurrency 2->1 — see worker-heavy-backfill's
+    # comment above. Refine doesn't gate training-data volume, so it was
+    # deprioritized (not paused) in favor of backfill ahead of the deadline.
+    #
+    # 2026-07-27 later same day: services/processing/refiner.py's
+    # _zeroshot_pipeline dropped from the full 2-model ensemble to just
+    # ZEROSHOT_MODEL_NAMES[1:] (bge-m3 alone) — refine only ever runs on
+    # articles the primary model (deberta, index 0) already scored
+    # low-confidence, so re-running that same deterministic model inside the
+    # "ensemble" was recomputing an already-known answer for ~half of
+    # refine's compute AND memory. Concurrency back up 1->2 now that each
+    # process is roughly half the cost it was (single model, ~1GB not ~2GB) —
+    # real per-article throughput should come out well ahead of even the
+    # original concurrency=4 dual-ensemble config, on less CPU.
+    # 2026-07-27 emergency correction: concurrency 2->1 — see
+    # worker-heavy-backfill's comment above (heavy-live's unaccounted CPU
+    # share pushed the host to load avg 14-15/12, backfill started timing
+    # out again). Refine isn't deadline-critical, so it absorbs the cut.
+    command: sh -c "celery -A app worker -Q heavy-refine --concurrency=1 --pool=prefork -O fair --max-tasks-per-child=500 --max-memory-per-child=1400000 -n heavy-refine@%h"
     environment:
       - TOKENIZERS_PARALLELISM=false
       - OMP_NUM_THREADS=2
