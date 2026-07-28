@@ -7,10 +7,27 @@ EmbeddingTopicMatcher — local sentence-transformer semantic matching (no LLM, 
                         can't be loaded.
 """
 import logging
+import time
 
 from services.utils import tokenize as _tokenize
 
 logger = logging.getLogger(__name__)
+
+# Process-level cache for topic embeddings, keyed on the active-topic id set.
+# match_batch() is called once per tag-stage chunk (chunk_size=10, up to ~50
+# calls/tick — see services/stages.py) or once per date window during
+# historical backfill (services/tasks.py aggregate_history_window_task) — all
+# re-encoding the SAME topic text with the SAME model, since the active topic
+# set is static within a run. Topic has no persisted embedding cache (unlike
+# Article.title_embedding), and Topic.fetched_at (auto_now=True) isn't a safe
+# invalidation signal — it bumps on the denormalized event_count save that
+# runs right after every tagging pass, so keying off it could invalidate on
+# every single call. A short TTL bounds staleness instead (topic content only
+# changes via the once-daily refresh_topics_task, so a few minutes of
+# staleness here is a non-issue) while killing the redundant re-embedding
+# within a tick or backfill run.
+_TOPIC_EMB_CACHE_TTL_SECONDS = 300
+_topic_emb_cache: dict = {'sig': None, 'emb': None, 'ts': 0.0}
 
 # Minimum fraction of topic keywords that must match for a tag to apply
 _MIN_OVERLAP = 0.1
@@ -103,6 +120,20 @@ class EmbeddingTopicMatcher:
     def _event_text(event) -> str:
         return ' '.join(filter(None, [event.title or '', event.location_name or '', event.category or '']))
 
+    @classmethod
+    def _topic_embeddings(cls, clusterer, topics: list):
+        """Encode *topics*, reusing the process-level cache when the active
+        topic set hasn't changed and the TTL hasn't expired — see the cache
+        docstring above match_batch's imports for why."""
+        sig = tuple(sorted(t.slug for t in topics))
+        now = time.monotonic()
+        cached = _topic_emb_cache
+        if cached['sig'] == sig and (now - cached['ts']) < _TOPIC_EMB_CACHE_TTL_SECONDS:
+            return cached['emb']
+        emb = clusterer.encode([cls._topic_text(t) for t in topics])
+        cached['sig'], cached['emb'], cached['ts'] = sig, emb, now
+        return emb
+
     def match_batch(
         self,
         events: list,
@@ -141,9 +172,8 @@ class EmbeddingTopicMatcher:
             from sentence_transformers import util
 
             clusterer = get_clusterer()
-            topic_texts = [self._topic_text(t) for t in topics]
+            topic_emb = self._topic_embeddings(clusterer, topics)
             event_texts = [self._event_text(e) for e in candidates]
-            topic_emb = clusterer.encode(topic_texts)
             event_emb = clusterer.encode(event_texts)
             sim = util.cos_sim(event_emb, topic_emb)  # [n_candidates, n_topics]
         except Exception as exc:
