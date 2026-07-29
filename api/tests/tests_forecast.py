@@ -147,13 +147,16 @@ def test_train_predict_roundtrip():
         symbols, datetime(2023, 2, 1, tzinfo=timezone.utc),
         datetime(2023, 7, 1, tzinfo=timezone.utc), horizons=(1,), include_events=True)
     settings.FORECAST_MODEL_DIR = tempfile.mkdtemp()
-    M.clear_cache()
-    M.train(frame, 1)
+    M.SymbolForecastModel.clear_cache()
+    for sym in symbols:
+        M.SymbolForecastModel(sym, 1).train(frame)
     fm = F.build_feature_matrix(symbols=symbols)
-    preds = M.predict(fm, 1)
+    preds = M.SymbolForecastModel.predict_batch(fm, 1)
     assert preds and all(
         {'symbol', 'direction', 'proba_up', 'predicted_price', 'band_low', 'band_high'} <= set(p)
         for p in preds)
+    # One model per symbol — predictions must cover every symbol, not just one.
+    assert {p['symbol'] for p in preds} == set(symbols)
 
 
 _TESTS = [

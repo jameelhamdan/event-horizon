@@ -1,17 +1,35 @@
-"""LightGBM forecasting models: directional classifier + magnitude regressor, per horizon.
+"""LightGBM forecasting models: one ``SymbolForecastModel`` per (symbol, horizon)
+— not pooled across the panel, and not sharing hyperparameters either.
 
-Per horizon we train two pooled models (symbol one-hot encoded so a single model covers the
-whole panel):
+A walk-forward backtest scoped per symbol showed why the model should be
+per-symbol at all: at the 5-day horizon SPY and EUR/USD get a real
+accuracy/ROC-AUC lift from the routed-event signal, while Crude Oil is
+actively hurt by it — a single pooled model forces all of that through one
+tree ensemble, so oil's noise degrades the symbols where the signal is real.
+A feature-importance check on that old pooled model also showed event/news
+features carrying real split-importance (34-40%) without generalizing (worse
+Brier than naive) — a sign the shared, fixed hyperparameters (particularly
+``num_leaves``/``n_estimators``, which set model capacity) were letting it
+overfit. So each symbol now also gets its own tuned hyperparameters, selected
+against its own chronological holdout via a small grid + LightGBM's built-in
+early stopping — not a single fixed config applied everywhere. See
+capstone/presentation/DECISIONS.md §6 for the measured numbers behind both
+decisions.
+
   * classifier  → calibrated P(up)        → ``direction``
   * regressor   → predicted return (%)    → ``predicted_price`` + confidence band
 
-Artifacts persist to ``settings.FORECAST_MODEL_DIR`` as ``model_h{horizon}.joblib`` and load
-lazily (cached). LightGBM/sklearn/joblib are optional at import time: if missing, training
+Artifacts persist to ``settings.FORECAST_MODEL_DIR`` as
+``model_{symbol}_h{horizon}.joblib`` — the whole ``SymbolForecastModel``
+instance, not a separate dict, so there's nothing to keep in sync between the
+object and what's on disk. Loads lazily (cached per (symbol, horizon)).
+LightGBM/sklearn/joblib are optional at import time: if missing, training
 raises a clear error and prediction returns an empty list.
 """
 
 import logging
 import os
+import re
 from datetime import datetime, timezone
 
 from django.conf import settings
@@ -29,12 +47,6 @@ LGBM_N_JOBS = 4
 
 logger = logging.getLogger(__name__)
 
-_cache: dict[int, dict] = {}
-
-
-def _model_path(horizon: int) -> str:
-    return os.path.join(settings.FORECAST_MODEL_DIR, f'model_h{horizon}.joblib')
-
 
 def _require_libs():
     try:
@@ -49,124 +61,305 @@ def _require_libs():
         ) from exc
 
 
-def train(frame, horizon: int) -> dict:
-    """Fit classifier + regressor for ``horizon`` on ``frame``; persist + return the artifact."""
-    _require_libs()
-    import joblib
-    import numpy as np
-    from lightgbm import LGBMClassifier, LGBMRegressor
-    from sklearn.calibration import CalibratedClassifierCV
+class SymbolForecastModel:
+    """Classifier + regressor for exactly one (symbol, horizon) pair. Owns its
+    own fitted models, its own tuned hyperparameters, and its own persistence
+    — every symbol is trained, tuned, and served independently of every other
+    symbol.
+    """
 
-    ycol_dir, ycol_ret = f'y_dir_{horizon}', f'y_ret_{horizon}'
-    df = frame.dropna(subset=[ycol_dir, ycol_ret])
-    cols = feature_columns(df)
-    X = df[cols].astype(float).values
-    y_dir = df[ycol_dir].astype(int).values
-    y_ret = df[ycol_ret].astype(float).values
-
-    n = len(df)
-    if n < 50 or len(np.unique(y_dir)) < 2:
-        raise RuntimeError(f'h{horizon}: not enough/blanced data to train (n={n})')
-
-    base_clf = LGBMClassifier(
-        n_estimators=300, learning_rate=0.05, num_leaves=31,
-        subsample=0.8, colsample_bytree=0.8, min_child_samples=20, verbose=-1,
-        n_jobs=LGBM_N_JOBS,
-    )
-    # Calibrate P(up). Isotonic needs samples; fall back to sigmoid, then raw on failure.
-    clf = base_clf
-    try:
-        method = 'isotonic' if n >= 500 else 'sigmoid'
-        clf = CalibratedClassifierCV(base_clf, method=method, cv=3)
-        clf.fit(X, y_dir)
-    except Exception as exc:  # noqa: BLE001
-        logger.warning('h%d: calibration failed (%s) — using raw classifier', horizon, exc)
-        clf = base_clf
-        clf.fit(X, y_dir)
-
-    lgbm_reg_kwargs = dict(
-        n_estimators=300, learning_rate=0.05, num_leaves=31,
-        subsample=0.8, colsample_bytree=0.8, min_child_samples=20, verbose=-1,
-        n_jobs=LGBM_N_JOBS,
-    )
-    # Estimate resid_std on a held-out validation set (last 20% of the time-ordered frame)
-    # so the confidence band reflects out-of-sample error, not in-sample fit.
-    n_val = max(10, int(n * 0.2))
-    val_reg = LGBMRegressor(**lgbm_reg_kwargs)
-    val_reg.fit(X[:-n_val], y_ret[:-n_val])
-    resid_std = float(np.std(y_ret[-n_val:] - val_reg.predict(X[-n_val:])))
-
-    reg = LGBMRegressor(**lgbm_reg_kwargs)
-    reg.fit(X, y_ret)
-
-    artifact = {
-        'horizon': horizon,
-        'clf': clf,
-        'reg': reg,
-        'columns': cols,
-        'resid_std': resid_std,
-        'n_samples': n,
-        'model_version': datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ'),
-        'trained_at': datetime.now(timezone.utc).isoformat(),
+    # Small, fixed hyperparameter grid — spans today's original config down to
+    # more regularized. Kept short deliberately: 5 candidates x 2 models
+    # (classifier + regressor) x panel size x horizons is already dozens of
+    # small LightGBM fits per full training run.
+    _PARAM_GRID = [
+        {'num_leaves': 31, 'min_child_samples': 20, 'reg_alpha': 0.0, 'reg_lambda': 0.0},
+        {'num_leaves': 15, 'min_child_samples': 20, 'reg_alpha': 0.0, 'reg_lambda': 0.0},
+        {'num_leaves': 15, 'min_child_samples': 40, 'reg_alpha': 0.1, 'reg_lambda': 0.1},
+        {'num_leaves': 7, 'min_child_samples': 20, 'reg_alpha': 0.1, 'reg_lambda': 0.1},
+        {'num_leaves': 7, 'min_child_samples': 40, 'reg_alpha': 0.3, 'reg_lambda': 0.3},
+        {'num_leaves': 7, 'min_child_samples': 60, 'reg_alpha': 0.5, 'reg_lambda': 0.5},
+        # Extra low-capacity tier: with ~20 features over ~400 rows/symbol, the
+        # panel's noisiest arm (price+events, see model.train()'s docstring)
+        # needs headroom past num_leaves=7 to actually get picked when it's
+        # what the validation split rewards, not just a floor the grid implies
+        # but never reaches.
+        {'num_leaves': 3, 'min_child_samples': 80, 'reg_alpha': 1.0, 'reg_lambda': 1.0},
+    ]
+    # Tuned as an outer dimension alongside _PARAM_GRID (capacity/regularization)
+    # rather than folded into it — every candidate below is tried at every
+    # learning rate, so early stopping picks n_estimators for that combination
+    # specifically instead of assuming one fixed step size fits every symbol.
+    _LEARNING_RATES = [0.03, 0.05, 0.08]
+    _TUNE_N_ESTIMATORS_CEILING = 500
+    _TUNE_EARLY_STOPPING_ROUNDS = 30
+    _SUBSAMPLE = 0.8
+    _COLSAMPLE = 0.8
+    # Fallback if tuning itself fails (e.g. a validation slice too small/uniform
+    # to score) — matches the single config every symbol used before this class
+    # existed, so a tuning failure degrades to the old, known-safe behavior.
+    _DEFAULT_PARAMS = {
+        'num_leaves': 31, 'min_child_samples': 20, 'reg_alpha': 0.0, 'reg_lambda': 0.0,
+        'n_estimators': 300, 'learning_rate': 0.05, 'subsample': 0.8, 'colsample_bytree': 0.8,
     }
-    os.makedirs(settings.FORECAST_MODEL_DIR, exist_ok=True)
-    joblib.dump(artifact, _model_path(horizon))
-    _cache[horizon] = artifact
-    logger.info('[model] trained h%dd on %d samples -> %s', horizon, n, _model_path(horizon))
-    return artifact
 
+    _cache: dict[tuple[str, int], 'SymbolForecastModel'] = {}
 
-def load(horizon: int) -> dict | None:
-    """Load (and cache) the artifact for ``horizon``, or None if not trained."""
-    if horizon in _cache:
-        return _cache[horizon]
-    path = _model_path(horizon)
-    if not os.path.exists(path):
-        return None
-    try:
+    def __init__(self, symbol: str, horizon: int):
+        self.symbol = symbol
+        self.horizon = horizon
+        self.clf = None
+        self.reg = None
+        self.columns: list[str] | None = None
+        self.resid_std: float | None = None
+        self.n_samples: int | None = None
+        self.clf_params: dict | None = None
+        self.reg_params: dict | None = None
+        self.model_version: str | None = None
+        self.trained_at: str | None = None
+
+    # ── persistence ──────────────────────────────────────────────────────
+
+    @staticmethod
+    def _safe_symbol(symbol: str) -> str:
+        """Filesystem-safe encoding of a symbol like 'EURUSD=X' or '^VIX'."""
+        return re.sub(r'[^A-Za-z0-9]+', '_', symbol).strip('_')
+
+    @classmethod
+    def _path(cls, symbol: str, horizon: int) -> str:
+        return os.path.join(settings.FORECAST_MODEL_DIR, f'model_{cls._safe_symbol(symbol)}_h{horizon}.joblib')
+
+    def save(self) -> None:
         import joblib
-        _cache[horizon] = joblib.load(path)
-        return _cache[horizon]
-    except Exception as exc:  # noqa: BLE001
-        logger.warning('[model] failed to load h%d artifact: %s', horizon, exc)
-        return None
+        os.makedirs(settings.FORECAST_MODEL_DIR, exist_ok=True)
+        joblib.dump(self, self._path(self.symbol, self.horizon))
+        type(self)._cache[(self.symbol, self.horizon)] = self
 
+    @classmethod
+    def load(cls, symbol: str, horizon: int) -> 'SymbolForecastModel | None':
+        """Load (and cache) the model for (``symbol``, ``horizon``), or None if not trained."""
+        key = (symbol, horizon)
+        if key in cls._cache:
+            return cls._cache[key]
+        path = cls._path(symbol, horizon)
+        if not os.path.exists(path):
+            return None
+        try:
+            import joblib
+            instance = joblib.load(path)
+            cls._cache[key] = instance
+            return instance
+        except Exception as exc:  # noqa: BLE001
+            logger.warning('[model] failed to load %s h%d artifact: %s', symbol, horizon, exc)
+            return None
 
-def predict(features_df, horizon: int) -> list[dict]:
-    """Predict for each row in ``features_df`` (from build_feature_matrix). Empty if no model."""
-    artifact = load(horizon)
-    if artifact is None or features_df.empty:
-        return []
+    @classmethod
+    def clear_cache(cls) -> None:
+        cls._cache.clear()
 
-    cols = artifact['columns']
-    X = features_df.reindex(columns=cols, fill_value=0.0).astype(float).values
-    proba_up = artifact['clf'].predict_proba(X)[:, 1]
-    ret = artifact['reg'].predict(X)
-    resid = artifact['resid_std']
+    # ── hyperparameter selection ────────────────────────────────────────
 
-    out = []
-    for i, row in enumerate(features_df[['symbol', 'close', 'date']].itertuples(index=False)):
-        p = float(proba_up[i])
-        r = float(ret[i])
-        close = float(row.close)
-        direction = 'up' if p > 0.55 else 'down' if p < 0.45 else 'neutral'
-        predicted_price = close * (1 + r)
-        out.append({
-            'symbol': row.symbol,
-            'horizon_days': horizon,
-            'proba_up': round(p, 4),
-            'direction': direction,
-            'predicted_change_pct': round(r * 100, 4),
-            'predicted_price': round(predicted_price, 4),
-            'band_low': round(close * (1 + r - resid), 4),
-            'band_high': round(close * (1 + r + resid), 4),
-            'confidence': round(abs(p - 0.5) * 2, 4),
-            'current_value': round(close, 4),
-            'model_version': artifact['model_version'],
-            'as_of_date': row.date.to_pydatetime(),
-        })
-    return out
+    @classmethod
+    def _tune_classifier(cls, X_tr, y_tr, X_val, y_val) -> dict:
+        """Grid-search + early-stopping over ``_PARAM_GRID`` x ``_LEARNING_RATES``
+        against a chronological holdout; scores by validation ROC-AUC — the same
+        metric the walk-forward backtest reports, so tuning optimizes what we
+        actually measure rather than a proxy (log-loss rewards well-calibrated
+        probabilities, not correct ranking, and the two diverge on the small,
+        noisy validation slices a single symbol produces)."""
+        from lightgbm import LGBMClassifier, early_stopping, log_evaluation
+        from sklearn.metrics import roc_auc_score
 
+        # AUC is undefined for a single-class holdout — fall back to the first
+        # candidate's fit rather than erroring the whole tuning pass.
+        if len(set(y_val.tolist())) < 2:
+            params = {**cls._PARAM_GRID[0], 'learning_rate': cls._LEARNING_RATES[1]}
+            m = LGBMClassifier(
+                n_estimators=cls._TUNE_N_ESTIMATORS_CEILING, subsample=cls._SUBSAMPLE,
+                colsample_bytree=cls._COLSAMPLE, verbose=-1, n_jobs=LGBM_N_JOBS, **params,
+            )
+            m.fit(X_tr, y_tr)
+            return {**params, 'n_estimators': cls._TUNE_N_ESTIMATORS_CEILING, 'subsample': cls._SUBSAMPLE, 'colsample_bytree': cls._COLSAMPLE}
 
-def clear_cache():
-    _cache.clear()
+        best_params, best_score, best_n = None, -float('inf'), cls._TUNE_N_ESTIMATORS_CEILING
+        for params in cls._PARAM_GRID:
+            for lr in cls._LEARNING_RATES:
+                m = LGBMClassifier(
+                    n_estimators=cls._TUNE_N_ESTIMATORS_CEILING, learning_rate=lr,
+                    subsample=cls._SUBSAMPLE, colsample_bytree=cls._COLSAMPLE, verbose=-1,
+                    n_jobs=LGBM_N_JOBS, **params,
+                )
+                m.fit(
+                    X_tr, y_tr, eval_set=[(X_val, y_val)], eval_metric='binary_logloss',
+                    callbacks=[early_stopping(cls._TUNE_EARLY_STOPPING_ROUNDS, verbose=False), log_evaluation(0)],
+                )
+                score = roc_auc_score(y_val, m.predict_proba(X_val)[:, 1])
+                if score > best_score:
+                    best_score = score
+                    best_params = {**params, 'learning_rate': lr}
+                    best_n = m.best_iteration_ or cls._TUNE_N_ESTIMATORS_CEILING
+        return {
+            **best_params, 'n_estimators': best_n,
+            'subsample': cls._SUBSAMPLE, 'colsample_bytree': cls._COLSAMPLE,
+        }
+
+    @classmethod
+    def _tune_regressor(cls, X_tr, y_tr, X_val, y_val) -> dict:
+        """Same idea as ``_tune_classifier`` (grid x learning rate), scored by
+        validation MAE — the metric the regressor is actually judged on."""
+        from lightgbm import LGBMRegressor, early_stopping, log_evaluation
+        from sklearn.metrics import mean_absolute_error
+
+        best_params, best_score, best_n = None, float('inf'), cls._TUNE_N_ESTIMATORS_CEILING
+        for params in cls._PARAM_GRID:
+            for lr in cls._LEARNING_RATES:
+                m = LGBMRegressor(
+                    n_estimators=cls._TUNE_N_ESTIMATORS_CEILING, learning_rate=lr,
+                    subsample=cls._SUBSAMPLE, colsample_bytree=cls._COLSAMPLE, verbose=-1,
+                    n_jobs=LGBM_N_JOBS, **params,
+                )
+                m.fit(
+                    X_tr, y_tr, eval_set=[(X_val, y_val)], eval_metric='l1',
+                    callbacks=[early_stopping(cls._TUNE_EARLY_STOPPING_ROUNDS, verbose=False), log_evaluation(0)],
+                )
+                score = mean_absolute_error(y_val, m.predict(X_val))
+                if score < best_score:
+                    best_score = score
+                    best_params = {**params, 'learning_rate': lr}
+                    best_n = m.best_iteration_ or cls._TUNE_N_ESTIMATORS_CEILING
+        return {
+            **best_params, 'n_estimators': best_n,
+            'subsample': cls._SUBSAMPLE, 'colsample_bytree': cls._COLSAMPLE,
+        }
+
+    # ── training ─────────────────────────────────────────────────────────
+
+    def train(self, frame) -> 'SymbolForecastModel':
+        """Fit this symbol's classifier + regressor on ``frame`` (may contain
+        other symbols too — filtered to ``self.symbol`` here) with
+        per-symbol-tuned hyperparameters; persist + return self."""
+        _require_libs()
+        import numpy as np
+        from lightgbm import LGBMClassifier, LGBMRegressor
+        from sklearn.calibration import CalibratedClassifierCV
+
+        horizon = self.horizon
+        ycol_dir, ycol_ret = f'y_dir_{horizon}', f'y_ret_{horizon}'
+        df = frame[frame['symbol'] == self.symbol].dropna(subset=[ycol_dir, ycol_ret])
+        # sym_* one-hot columns are constant (always 1 for self, 0 for every
+        # other symbol) once filtered to a single symbol here — zero signal,
+        # but still eat into colsample_bytree's per-split sampling budget.
+        cols = [c for c in feature_columns(df) if not c.startswith('sym_')]
+        X = df[cols].astype(float).values
+        y_dir = df[ycol_dir].astype(int).values
+        y_ret = df[ycol_ret].astype(float).values
+
+        n = len(df)
+        if n < 50 or len(np.unique(y_dir)) < 2:
+            raise RuntimeError(f'{self.symbol} h{horizon}: not enough/balanced data to train (n={n})')
+
+        # Chronological holdout (last 20%) — used both to select hyperparameters
+        # below and to estimate resid_std out-of-sample. One split, one
+        # definition of "held out", reused for both purposes.
+        n_val = max(10, int(n * 0.2))
+        X_tr, X_val = X[:-n_val], X[-n_val:]
+        y_dir_tr, y_dir_val = y_dir[:-n_val], y_dir[-n_val:]
+        y_ret_tr, y_ret_val = y_ret[:-n_val], y_ret[-n_val:]
+
+        try:
+            clf_params = self._tune_classifier(X_tr, y_dir_tr, X_val, y_dir_val)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning('%s h%d: classifier tuning failed (%s) — using default params', self.symbol, horizon, exc)
+            clf_params = dict(self._DEFAULT_PARAMS)
+        try:
+            reg_params = self._tune_regressor(X_tr, y_ret_tr, X_val, y_ret_val)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning('%s h%d: regressor tuning failed (%s) — using default params', self.symbol, horizon, exc)
+            reg_params = dict(self._DEFAULT_PARAMS)
+
+        base_clf = LGBMClassifier(verbose=-1, n_jobs=LGBM_N_JOBS, **clf_params)
+        clf = base_clf
+        try:
+            method = 'isotonic' if n >= 500 else 'sigmoid'
+            clf = CalibratedClassifierCV(base_clf, method=method, cv=3)
+            clf.fit(X, y_dir)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning('%s h%d: calibration failed (%s) — using raw classifier', self.symbol, horizon, exc)
+            clf = base_clf
+            clf.fit(X, y_dir)
+
+        reg = LGBMRegressor(verbose=-1, n_jobs=LGBM_N_JOBS, **reg_params)
+        reg.fit(X, y_ret)
+
+        # resid_std on the same held-out slice, using the tuned reg params, so
+        # the confidence band reflects out-of-sample error under this symbol's
+        # actual model, not a generic one.
+        val_reg = LGBMRegressor(verbose=-1, n_jobs=LGBM_N_JOBS, **reg_params)
+        val_reg.fit(X_tr, y_ret_tr)
+        resid_std = float(np.std(y_ret_val - val_reg.predict(X_val)))
+
+        self.clf = clf
+        self.reg = reg
+        self.columns = cols
+        self.resid_std = resid_std
+        self.n_samples = n
+        self.clf_params = clf_params
+        self.reg_params = reg_params
+        self.model_version = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+        self.trained_at = datetime.now(timezone.utc).isoformat()
+        self.save()
+        logger.info(
+            '[model] trained %s h%dd on %d samples (clf=%s, reg=%s) -> %s',
+            self.symbol, horizon, n, clf_params, reg_params, self._path(self.symbol, horizon),
+        )
+        return self
+
+    # ── inference ────────────────────────────────────────────────────────
+
+    def predict_rows(self, group_df) -> list[dict]:
+        """Predict for rows already known to belong to this symbol."""
+        if self.clf is None or self.reg is None or group_df.empty:
+            return []
+
+        X = group_df.reindex(columns=self.columns, fill_value=0.0).astype(float).values
+        proba_up = self.clf.predict_proba(X)[:, 1]
+        ret = self.reg.predict(X)
+        resid = self.resid_std
+
+        out = []
+        for i, row in enumerate(group_df[['symbol', 'close', 'date']].itertuples(index=False)):
+            p = float(proba_up[i])
+            r = float(ret[i])
+            close = float(row.close)
+            direction = 'up' if p > 0.55 else 'down' if p < 0.45 else 'neutral'
+            predicted_price = close * (1 + r)
+            out.append({
+                'symbol': row.symbol,
+                'horizon_days': self.horizon,
+                'proba_up': round(p, 4),
+                'direction': direction,
+                'predicted_change_pct': round(r * 100, 4),
+                'predicted_price': round(predicted_price, 4),
+                'band_low': round(close * (1 + r - resid), 4),
+                'band_high': round(close * (1 + r + resid), 4),
+                'confidence': round(abs(p - 0.5) * 2, 4),
+                'current_value': round(close, 4),
+                'model_version': self.model_version,
+                'as_of_date': row.date.to_pydatetime(),
+            })
+        return out
+
+    @classmethod
+    def predict_batch(cls, features_df, horizon: int) -> list[dict]:
+        """Predict for every row in ``features_df`` (from build_feature_matrix),
+        using each row's own symbol's model. Rows whose symbol has no trained
+        model yet are skipped, not a batch-wide failure."""
+        if features_df.empty:
+            return []
+        out = []
+        for symbol, group in features_df.groupby('symbol'):
+            model = cls.load(symbol, horizon)
+            if model is None:
+                continue
+            out.extend(model.predict_rows(group))
+        return out

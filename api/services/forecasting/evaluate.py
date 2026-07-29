@@ -23,6 +23,7 @@ from django.conf import settings
 
 from . import features as feat
 from .routing import get_panel_symbols
+from .walkforward import build_origins, iter_folds
 
 logger = logging.getLogger(__name__)
 
@@ -111,6 +112,8 @@ def evaluate_return_mae(start, end, step_days=30, train_window_days=None):
     import numpy as np
     from lightgbm import LGBMRegressor
 
+    from .model import LGBM_N_JOBS, SymbolForecastModel
+
     train_window_days = train_window_days or settings.FORECAST_TRAIN_WINDOW_DAYS
     load_start = start - timedelta(days=train_window_days + 60)
     frame = feat.build_training_frame(get_panel_symbols(), load_start, end,
@@ -119,25 +122,19 @@ def evaluate_return_mae(start, end, step_days=30, train_window_days=None):
         return {'error': 'no PriceBar data — run backfill_prices first'}
 
     cols = feat.feature_columns(frame)
+    origins = build_origins(start, end, step_days)
     folds = []
     abs_err_model, abs_err_zero = [], []
-    cur = feat.to_utc_ts(start)
-    end_ts = feat.to_utc_ts(end)
-    while cur + timedelta(days=step_days) <= end_ts:
-        origin = cur
-        nxt = cur + timedelta(days=step_days)
-        lo = cur - timedelta(days=train_window_days)
-        train = frame[(frame['date'] > lo) & (frame['date'] <= cur)]
-        test = frame[(frame['date'] > cur) & (frame['date'] <= nxt)]
-        cur = nxt
-        if len(train) < 50 or test.empty:
-            continue
-        assert train['date'].max() <= test['date'].min(), 'LEAKAGE: train/test overlap'
 
-        # n_jobs capped — see services/forecasting/model.py's LGBM_N_JOBS
-        # docstring (avoids oversubscribing the host's 12 logical threads
-        # alongside worker-heavy).
-        reg = LGBMRegressor(n_estimators=200, learning_rate=0.05, num_leaves=31, min_child_samples=20, verbose=-1, n_jobs=4)
+    for origin, _nxt, train, test in iter_folds(frame, origins, train_window_days):
+        if len(train) < 50:
+            continue
+
+        # Same hyperparameters SymbolForecastModel falls back to when its own
+        # tuning fails — a single fixed config here, reusing the one source of
+        # truth instead of a second hand-copied literal that can silently drift.
+        params = dict(SymbolForecastModel._DEFAULT_PARAMS)
+        reg = LGBMRegressor(verbose=-1, n_jobs=LGBM_N_JOBS, **params)
         reg.fit(train[cols].astype(float).values, train['y_ret_1'].astype(float).values)
         pred = reg.predict(test[cols].astype(float).values)
         y = test['y_ret_1'].astype(float).values
@@ -166,7 +163,7 @@ def evaluate_return_mae(start, end, step_days=30, train_window_days=None):
     }
 
 
-def run_evaluation(days=365, top_k=3, step_days=30, output_path=None) -> dict:
+def run_evaluation(days=730, top_k=3, step_days=30, output_path=None) -> dict:
     """Run both evaluations and write the JSON report (default: <repo>/results/evaluate_forecasting/)."""
     end = datetime.now(timezone.utc) - timedelta(days=2)  # let realized bars settle
     start = end - timedelta(days=days)
@@ -191,10 +188,11 @@ def run_evaluation(days=365, top_k=3, step_days=30, output_path=None) -> dict:
     }
 
     if output_path is None:
-        from services.utils import results_dir
-        output_path = str(results_dir('evaluate_forecasting') / 'forecasting_report.json')
-    with open(output_path, 'w', encoding='utf-8') as fh:
-        json.dump(report, fh, indent=2, default=str)
+        from services.utils import write_report
+        output_path = str(write_report('evaluate_forecasting', 'forecasting_report.json', report))
+    else:
+        with open(output_path, 'w', encoding='utf-8') as fh:
+            json.dump(report, fh, indent=2, default=str)
     report['_output_path'] = output_path
     logger.info('[evaluate] report written -> %s', output_path)
     return report

@@ -287,10 +287,19 @@ counts), event sentiment, category taxonomy one-hots, and high-signal topic-tag 
 
 ### 9.3 Model
 
-Per horizon, two pooled gradient-boosted models are trained: a **classifier** producing a
-probability of an upward move, isotonically **calibrated**, and a **regressor** producing the
-predicted percentage change, from which a predicted price and a confidence band are derived for
-the UI's forward projection. Artifacts are persisted per horizon and loaded lazily.
+Per **(symbol, horizon)** pair, two gradient-boosted models are trained — not pooled across
+the panel: a **classifier** producing a probability of an upward move, isotonically
+**calibrated**, and a **regressor** producing the predicted percentage change, from which a
+predicted price and a confidence band are derived for the UI's forward projection. Each
+symbol's hyperparameters (tree depth/leaves, sample constraints, L1/L2 regularization, and
+the boosting-round count) are selected independently against that symbol's own chronological
+holdout, via a small grid combined with early stopping, rather than one fixed configuration
+applied everywhere. This followed directly from evidence, not intuition: a walk-forward
+backtest scoped one symbol at a time showed materially different behavior per symbol (§12.2),
+and a feature-importance check on the earlier pooled model showed it leaning on event
+features that didn't generalize — consistent with one shared, unregularized configuration
+overfitting on the symbols where the signal is weaker. Artifacts are persisted per
+(symbol, horizon) and loaded lazily.
 
 ### 9.4 Honest framing
 
@@ -378,6 +387,62 @@ event→indicator routing rules (§8) are not yet adding forecasting value in th
 see §13 for the implication and §14 for follow-up directions (routing-rule revision, per-symbol
 rather than pooled models, more training data as the backfill corpus grows).
 
+**Update.** The served model (§9.3) has since moved from one pooled model per horizon to one
+model per (symbol, horizon), each with independently tuned hyperparameters — the "per-symbol
+rather than pooled" follow-up above is implemented. This was prompted by a per-symbol
+walk-forward backtest that surfaced real symbol-level differences a pooled model was averaging
+away (at the 5-day horizon SPY and EUR/USD showed a genuine accuracy/ROC-AUC lift from the
+event signal; Crude Oil was actively hurt by it), and by a feature-importance check showing the
+old pooled model leaning on event features (34-40% of split importance) that didn't generalize
+— consistent with overfitting under one shared, unregularized configuration. The numbers above
+predate that change and were produced by `evaluate_forecasting`'s own (still pooled-comparison)
+walk-forward methodology; re-running the full evaluation per symbol, not just the production
+model, is the natural next step before revising the headline numbers themselves.
+
+**What's a reasonable expectation here?** Public-news-only directional forecasting of liquid daily
+instruments is bounded by market efficiency: published results in this space typically land at
+51-55% directional accuracy and ROC-AUC 0.52-0.56 — a real but thin edge, not a strong signal —
+with anything above that treated as a red flag for leakage rather than a discovery. ROC-AUC is the
+metric to trust over raw accuracy here, since accuracy on a directional-persistence baseline is
+easily inflated by a trending window (see below) without the baseline being genuinely predictive.
+At the sample sizes available so far (n≈250-500 predictions per symbol/horizon), a single-SE band
+around chance is roughly ±0.03 AUC, so anything inside [0.47, 0.53] is not yet distinguishable from
+a coin flip.
+
+**Placeholder — per-symbol results (2-year walk-forward, price + rule-routed events arm, not yet
+significance-tested). Two versions below: the model arm originally trained one fixed,
+untuned LightGBM config per fold; it now reuses `SymbolForecastModel`'s own tuning (grid x
+learning-rate, scored by validation ROC-AUC on an inner chronological split of each fold's train
+window) so the backtest exercises the same hyperparameter-selection logic the served model uses
+(§9.3), not a different, simpler model:**
+
+| Symbol | Horizon | Naïve acc. | Fixed-config AUC (old) | Per-fold-tuned AUC (current) |
+| ------ | ------- | ---------- | ----------------------- | ------------------------------ |
+| CL=F     | 1d | 49.6% | 0.472 | 0.508 |
+| CL=F     | 5d | 49.4% | 0.501 | 0.461 |
+| GC=F     | 1d | 57.3% | 0.516 | 0.461 |
+| GC=F     | 5d | 62.1% | 0.515 | 0.470 |
+| SPY      | 1d | 56.4% | 0.516 | 0.494 |
+| SPY      | 5d | 60.7% | 0.521 | 0.503 |
+| EURUSD=X | 1d | 53.4% | 0.477 | 0.418 |
+| EURUSD=X | 5d | 49.3% | 0.502 | 0.440 |
+
+Against the [0.52, 0.56]-for-a-credible-edge benchmark above: no cell clears it under either
+version, but the direction of the change on tuning is the more important finding. The
+fixed-config run's one encouraging pattern — a consistent, if weak, 5-day lift for SPY, GC=F, and
+especially EUR/USD (0.502-0.521) — **does not survive proper per-fold tuning**: EUR/USD 5d falls
+to 0.440 (below its own naïve/price-only baseline), and GC=F/SPY soften too, while only CL=F 1d
+improves. The most defensible read is that the earlier apparent 5-day signal was at least partly
+an artifact of the old model's fixed, under-regularized configuration rather than a real,
+tuning-robust effect — each fold's inner tuning split has only ~280 train / ~70 validation rows,
+small enough that hyperparameter selection itself adds meaningful variance rather than removing
+it. Net: within the honest-baseline framing this thesis commits to, the current answer is "not
+distinguishable from chance, and the one hint of a real 5-day effect weakens rather than
+strengthens under more careful tuning" — a more cautious conclusion than the previous placeholder
+draft of this table, and consistent with this thesis's stated preference for a genuine negative
+result over an optimistic one. This table remains a placeholder pending significance testing
+(§14) before it replaces the headline Precision@3/MAE numbers above.
+
 *(Per-fold breakdown and the reliability curve are available in the JSON report; a condensed
 table belongs here for the final manuscript.)*
 
@@ -411,9 +476,12 @@ baseline-anchored negative result — the current event-routing rules did not im
 or naïve baselines — reported honestly rather than reframed as success.
 
 Future work includes: revising or re-training the event→indicator routing rules against measured
-performance rather than fixed heuristics; incorporating higher-frequency and alternative data; extending horizons
-and the indicator panel; replacing the pooled models with per-symbol or sequence models; adding
-significance testing to the ablation comparison; and richer event modelling (causal chains,
+performance rather than fixed heuristics; incorporating higher-frequency and alternative data;
+extending horizons and the indicator panel; re-running the walk-forward evaluation itself per
+symbol, now that the served model is per-symbol (§9.3) — trying sequence models is a natural
+next step once there's enough per-symbol history; adding significance testing to the ablation
+comparison (§12.2's per-symbol numbers, in particular, are on samples too small to trust
+without one); and richer event modelling (causal chains,
 entity-level resolution). The LLM orchestration layer also invites study as a contribution in its
 own right, e.g. cost/quality-aware routing under fluctuating provider availability.
 

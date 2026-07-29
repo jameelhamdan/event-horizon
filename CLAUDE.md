@@ -140,11 +140,17 @@ api/                       PYTHONPATH root inside Docker (/app)
     email/                 mailer.py, providers.py — SES wrapper used by newsletter + accounts
     forecasting/           routing.py (deterministic rules-based event→symbol routing),
                            features.py/model.py (as-of feature frame + LightGBM clf+reg),
-                           backtest.py (walk-forward, 3 ablation arms), history.py (PriceBar
-                           OHLC backfill), evaluate.py (capstone eval: routing Precision@k +
-                           return MAE vs zero baseline)
+                           training.py (train a full symbol x horizon panel — shared by the
+                           daily cron task and manage.py train_and_backtest_forecast),
+                           walkforward.py (shared rolling-origin fold splitting used by both
+                           backtest.py and evaluate.py), backtest.py (walk-forward, 3 ablation
+                           arms), history.py (PriceBar OHLC backfill), evaluate.py (capstone
+                           eval: routing Precision@k + return MAE vs zero baseline)
     routing/               __init__.py — thin wrapper around forecasting/routing.py that
                            persists Event.affected_indicators (route_events()); no LLM path
+    eval/                  pipeline_live.py — sample/hydrate/classify/refine pipeline backing
+                           manage.py eval_pipeline_live; the command itself is just argument
+                           parsing + wiring over this
   migrations/              Centralized — all apps map here via MIGRATION_MODULES
   tests/                   Management-command e2e tests + offline unit tests
   pyproject.toml           Runtime deps ([project.dependencies]), dev extra ([project.optional-dependencies].dev — currently just ruff, not installed in Docker), torch CPU index (tool.uv.sources), and ruff lint config (tool.ruff — F + E9/W6/E502 rules only, no style rules)

@@ -1,3 +1,4 @@
+import json
 import re
 from datetime import datetime, timezone
 from pathlib import Path
@@ -80,4 +81,16 @@ def results_dir(name: str) -> Path:
     from django.conf import settings
     path = Path(settings.BASE_DIR) / 'results' / name
     path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def write_report(name: str, filename: str, report: dict) -> Path:
+    """Write ``report`` as indented JSON to ``results_dir(name)/filename`` and
+    return the path — the write half of every eval/backtest command's
+    "build a report dict, dump it to results/<name>/" pattern. ``default=str``
+    so datetimes/Paths/etc. in a report don't need pre-serialization by hand.
+    """
+    path = results_dir(name) / filename
+    with open(path, 'w', encoding='utf-8') as fh:
+        json.dump(report, fh, indent=2, default=str, ensure_ascii=False)
     return path

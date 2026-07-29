@@ -10,22 +10,19 @@ Pure helpers; pandas/numpy are imported lazily so importing this module never ha
 
 import bisect
 import logging
-import math
 from datetime import timedelta
 
 from .routing import get_panel_symbols
 
 logger = logging.getLogger(__name__)
 
-EVENT_WINDOWS = (1, 3, 7)          # days
+EVENT_WINDOWS = (1, 7)              # days — collapsed from (1, 3, 7): sum/cnt/maxabs at
+                                     # 1d/3d/7d correlate 0.92-0.98 with each other on real
+                                     # data, so the 3d window added dimensionality without a
+                                     # distinct signal, diluting split-importance across
+                                     # near-duplicate columns on ~400-row-per-symbol datasets
 SENT_WINDOW = 3                    # days for sentiment aggregation
 CATEGORIES = ('conflict', 'economic', 'political', 'disaster', 'health')
-# High-signal tagged topics (router knows these). Presence/confidence become features.
-TOPIC_FEATURES = (
-    'ukraine-war', 'russia-ukraine', 'middle-east-conflict', 'iran', 'opec',
-    'fed-rates', 'us-economy', 'china-economy', 'us-china-trade', 'inflation',
-    'crypto', 'bitcoin',
-)
 MIN_HISTORY = 25                   # bars required before a row is usable
 META_COLS = ('symbol', 'date', 'close')
 
@@ -146,10 +143,8 @@ def _event_features(window_events, symbol, t):
         feat[f'evw_sum_{w}d'] = 0.0
         feat[f'evw_cnt_{w}d'] = 0.0
         feat[f'evw_maxabs_{w}d'] = 0.0
-    feat['evw_decay_7d'] = 0.0
     fb_vals, sent_vals = [], []
     cat_cnt = {c: 0.0 for c in CATEGORIES}
-    topics_present = {tp: 0.0 for tp in TOPIC_FEATURES}
 
     for e in window_events:
         weight = e['w'].get(symbol)
@@ -163,7 +158,6 @@ def _event_features(window_events, symbol, t):
                     feat[f'evw_sum_{w}d'] += weight
                     feat[f'evw_cnt_{w}d'] += 1.0
                     feat[f'evw_maxabs_{w}d'] = max(feat[f'evw_maxabs_{w}d'], abs(weight))
-            feat['evw_decay_7d'] += weight * math.exp(-age_days / 3.0)
             if age_days <= SENT_WINDOW:
                 if e['finbert'] is not None:
                     fb_vals.append(e['finbert'])
@@ -171,17 +165,12 @@ def _event_features(window_events, symbol, t):
                     sent_vals.append(e['sentiment'])
                 if e['category'] in cat_cnt:
                     cat_cnt[e['category']] += 1.0
-            for tp in e['topics']:
-                if tp in topics_present:
-                    topics_present[tp] = 1.0
 
     feat['news_finbert_mean'] = (sum(fb_vals) / len(fb_vals)) if fb_vals else 0.0
     feat['news_finbert_min'] = min(fb_vals) if fb_vals else 0.0
     feat['news_sentiment_mean'] = (sum(sent_vals) / len(sent_vals)) if sent_vals else 0.0
     for c in CATEGORIES:
         feat[f'cat_{c}'] = cat_cnt[c]
-    for tp in TOPIC_FEATURES:
-        feat[f'topic_{tp}'] = topics_present[tp]
     return feat
 
 
@@ -190,12 +179,9 @@ def _zero_event_features():
     feat = {}
     for w in EVENT_WINDOWS:
         feat[f'evw_sum_{w}d'] = feat[f'evw_cnt_{w}d'] = feat[f'evw_maxabs_{w}d'] = 0.0
-    feat['evw_decay_7d'] = 0.0
     feat['news_finbert_mean'] = feat['news_finbert_min'] = feat['news_sentiment_mean'] = 0.0
     for c in CATEGORIES:
         feat[f'cat_{c}'] = 0.0
-    for tp in TOPIC_FEATURES:
-        feat[f'topic_{tp}'] = 0.0
     return feat
 
 

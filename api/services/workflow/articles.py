@@ -271,8 +271,8 @@ def rehydrate_articles(ids: list, use_wayback: bool = False, max_workers: int = 
     """
     from core.models import Article
     from services.data.bodies import (
-        ALWAYS_FAIL_HYDRATION_SOURCES, fetch_article_page, fetch_wayback_page,
-        is_good_quality_body, is_junk_page_title,
+        ALWAYS_FAIL_HYDRATION_SOURCES, fetch_article_page, fetch_page_with_wayback_fallback,
+        is_good_quality_body,
     )
     from services.utils import map_concurrent
 
@@ -303,11 +303,11 @@ def rehydrate_articles(ids: list, use_wayback: bool = False, max_workers: int = 
         return 0
 
     def _refetch(article):
-        title, body = fetch_article_page(article.source_url, article.source_code)
-        if use_wayback and (not body or is_junk_page_title(title)):
-            _wb_title, wb_body = fetch_wayback_page(article.source_url, around=article.published_on)
-            if wb_body:
-                body = wb_body
+        if not use_wayback:
+            return article, fetch_article_page(article.source_url, article.source_code)[1]
+        _title, body = fetch_page_with_wayback_fallback(
+            article.source_url, article.source_code, around=article.published_on,
+        )
         return article, body
 
     results = map_concurrent(to_fetch, _refetch, max_workers=max_workers, default=(None, None))

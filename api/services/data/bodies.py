@@ -354,3 +354,21 @@ def fetch_wayback_page(url, around=None, timeout: int = HTTP_TIMEOUT) -> tuple[s
     if resp is None:
         return None, None
     return _extract_title_and_text(resp.text)
+
+
+def fetch_page_with_wayback_fallback(
+    url: str, source_code: str | None = None, around=None, timeout: int = HTTP_TIMEOUT,
+) -> tuple[str | None, str | None]:
+    """(title, body) for a single URL: the live page, falling back to the
+    Wayback Machine capture closest to ``around`` when the live fetch came back
+    empty or a junk (paywall/error/interstitial) title. The single-URL version
+    of the live-then-Wayback idiom every caller of fetch_article_page repeats;
+    see services.data.historical.HistoricalBackfillService._hydrate_bodies for
+    the batched, concurrency-phased version of the same fallback used by the
+    real backfill pipeline."""
+    title, body = fetch_article_page(url, source_code, timeout=timeout)
+    if not body or is_junk_page_title(title):
+        wb_title, wb_body = fetch_wayback_page(url, around=around, timeout=timeout)
+        if wb_body:
+            title, body = wb_title, wb_body
+    return title, body

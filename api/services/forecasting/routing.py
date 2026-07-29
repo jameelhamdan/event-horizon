@@ -24,6 +24,23 @@ Two entry points:
     for callers that need per-symbol weights)
 """
 
+import re
+
+
+def _location_tokens(location: str) -> set[str]:
+    return set(re.findall(r'[a-z]+', (location or '').lower()))
+
+
+def _location_matches(key: str, loc_lower: str, tokens: set[str]) -> bool:
+    """Word-boundary match for a location/region key against pre-lowered text and
+    its token set. Multi-word keys (``'saudi arabia'``, ``'north korea'``) use
+    phrase containment; single-word keys must match a whole token — raw substring
+    containment let short keys like ``'us'``/``'uk'`` match inside unrelated words
+    (``'us'`` inside ``aUStralia``/``rUSsia``/``belarUS``/``maurItIUS``), silently
+    misrouting/mis-weighting events for those countries. Found via the real
+    location_name vocabulary of 21,007 synced prod events."""
+    return key in loc_lower if ' ' in key else key in tokens
+
 
 # ── Indicator panel ───────────────────────────────────────────────────────────
 # The forecasting target panel is now DB-driven (MarketSymbol.is_forecast). The
@@ -38,21 +55,31 @@ def get_panel_symbols() -> list[str]:
     from services.market_symbols import get_panel_symbols as _gp
     return _gp()
 
-# topic slug → affected symbols (highest-signal routing)
-TOPIC_TO_SYMBOLS: dict[str, list[str]] = {
-    'ukraine-war':          ['NG=F', 'ZW=F', 'CL=F', 'GC=F', '^VIX'],
-    'russia-ukraine':       ['NG=F', 'ZW=F', 'CL=F', 'GC=F', '^VIX'],
-    'middle-east-conflict': ['CL=F', 'GC=F', '^VIX'],
-    'iran':                 ['CL=F', 'GC=F', '^VIX'],
-    'opec':                 ['CL=F'],
-    'fed-rates':            ['^TNX', 'SPY', 'GC=F', 'DX-Y.NYB', 'EURUSD=X'],
-    'us-economy':           ['SPY', 'DX-Y.NYB', '^VIX', 'EURUSD=X'],
-    'china-economy':        ['CL=F', 'SPY'],
-    'us-china-trade':       ['SPY', 'DX-Y.NYB', '^VIX', 'EURUSD=X'],
-    'inflation':            ['GC=F', '^TNX', 'DX-Y.NYB', 'EURUSD=X'],
-    'crypto':               ['BTC-USD', 'ETH-USD'],
-    'bitcoin':              ['BTC-USD'],
-}
+# Topic slug -> affected symbols, matched by SUBSTRING against the real slug, not
+# equality. Event.topic_slugs are dynamically discovered per-event descriptive names
+# (e.g. 'iran-us-conflict', 'chinaunited-states-trade-war', 'russo-ukrainian-war') —
+# never the short fixed codes a dict-equality lookup would need ('iran',
+# 'us-china-trade', 'russia-ukraine'). An exact-match version of this table matched
+# 0 of 20,185 sampled prod events despite 27% of them carrying a real topic_slugs
+# value; every keyword below was chosen by inspecting the actual slug vocabulary.
+TOPIC_KEYWORD_TO_SYMBOLS: list[tuple[str, list[str]]] = [
+    ('ukrain',      ['NG=F', 'ZW=F', 'CL=F', 'GC=F', '^VIX']),
+    ('russ',        ['NG=F', 'ZW=F', 'CL=F', 'GC=F', '^VIX']),  # russia/russian/russo
+    ('israel',      ['CL=F', 'GC=F', '^VIX']),
+    ('gaza',        ['CL=F', 'GC=F', '^VIX']),
+    ('hezbollah',   ['CL=F', 'GC=F', '^VIX']),
+    ('iran',        ['CL=F', 'GC=F', '^VIX']),
+    ('opec',        ['CL=F']),
+    ('fed-rate',    ['^TNX', 'SPY', 'GC=F', 'DX-Y.NYB', 'EURUSD=X']),
+    ('federal-reserve', ['^TNX', 'SPY', 'GC=F', 'DX-Y.NYB', 'EURUSD=X']),
+    ('interest-rate', ['^TNX', 'SPY', 'GC=F', 'DX-Y.NYB', 'EURUSD=X']),
+    ('trade-war',   ['SPY', 'DX-Y.NYB', '^VIX', 'EURUSD=X']),
+    ('tariff',      ['SPY', 'DX-Y.NYB', '^VIX', 'EURUSD=X']),
+    ('inflation',   ['GC=F', '^TNX', 'DX-Y.NYB', 'EURUSD=X']),
+    ('crypto',      ['BTC-USD', 'ETH-USD']),
+    ('bitcoin',     ['BTC-USD']),
+    ('china',       ['CL=F', 'SPY']),
+]
 
 # (category, region_keyword, symbols) — evaluated top-down, region='' matches all.
 # VIX/SPY rules added (plan §2 — currently absent from the default set).
@@ -148,23 +175,79 @@ SYMBOL_AFFINITY: dict[tuple[str, str], float] = {
 # Unknown (category, symbol) pairs default to a risk-asset that moves WITH sentiment.
 _DEFAULT_SYMBOL_AFFINITY = 0.6
 
+# ── Calibrated affinity overrides ─────────────────────────────────────────────
+# services/forecasting/routing_calibration.py fits SYMBOL_AFFINITY-shaped values
+# from realized returns and writes them here; this only *overrides* pairs it has
+# evidence for, so a fresh checkout with no calibration artifact behaves exactly
+# like the hardcoded SYMBOL_AFFINITY table above (fail-open, same idiom as
+# services/market_symbols.py's DB-value-with-hardcoded-fallback accessors).
+_calibrated_affinity_cache: dict[tuple[str, str], float] | None = None
+
+
+def clear_calibrated_affinity_cache() -> None:
+    global _calibrated_affinity_cache
+    _calibrated_affinity_cache = None
+
+
+def _load_calibrated_affinity() -> dict[tuple[str, str], float]:
+    global _calibrated_affinity_cache
+    if _calibrated_affinity_cache is not None:
+        return _calibrated_affinity_cache
+    try:
+        import json
+        import os
+
+        from django.conf import settings
+
+        path = os.path.join(settings.FORECAST_MODEL_DIR, 'routing_weights.json')
+        with open(path, encoding='utf-8') as fh:
+            data = json.load(fh)
+        _calibrated_affinity_cache = {
+            (row['category'], row['symbol']): row['affinity'] for row in data.get('weights', [])
+        }
+    except Exception:  # noqa: BLE001 — no artifact yet, or unreadable: fall back cleanly
+        _calibrated_affinity_cache = {}
+    return _calibrated_affinity_cache
+
+
 # ── Country risk weight ───────────────────────────────────────────────────────
 # "Important" / systemically-relevant countries amplify market impact.
+#
+# Coverage check against 21,007 real synced prod events (2026-07): 52.8% of
+# location_name values fell to the 0.5 default, including major economies (France,
+# Canada, Italy, Brazil, South Korea) and panel-relevant oil/conflict states (Iraq,
+# Syria, Yemen, Nigeria) that clearly deserve differentiation from a generic location.
+# Expanded below with G20 economies and states directly relevant to the CL=F/GC=F
+# panel (major oil/gas producers, active conflict zones near shipping chokepoints).
 COUNTRY_RISK: dict[str, float] = {
     'united states': 1.0, 'usa': 1.0, 'us': 1.0,
     'china': 0.95, 'russia': 0.9, 'ukraine': 0.85, 'iran': 0.85,
     'israel': 0.8, 'saudi arabia': 0.8, 'european union': 0.85,
     'germany': 0.75, 'united kingdom': 0.7, 'uk': 0.7, 'japan': 0.75,
     'india': 0.7, 'taiwan': 0.8, 'north korea': 0.7,
+    # G20 economies not previously covered
+    'france': 0.8, 'canada': 0.7, 'italy': 0.65, 'south korea': 0.7,
+    'brazil': 0.6, 'mexico': 0.6, 'turkey': 0.6, 'indonesia': 0.55,
+    'australia': 0.65, 'south africa': 0.55, 'argentina': 0.5,
+    # major oil/gas producers relevant to the CL=F/GC=F panel
+    'iraq': 0.7, 'nigeria': 0.6, 'venezuela': 0.55, 'qatar': 0.6, 'malaysia': 0.55,
+    # active conflict zones / shipping chokepoints (conflict/disaster category signal)
+    'syria': 0.65, 'yemen': 0.6, 'lebanon': 0.6, 'gaza': 0.65, 'palestine': 0.65,
+    'sudan': 0.55, 'poland': 0.55, 'egypt': 0.6,
+    # financial/shipping hubs
+    'singapore': 0.55, 'hong kong': 0.6,
 }
 _DEFAULT_COUNTRY_RISK = 0.5
 
 
 def _country_risk(location: str) -> float:
+    """Highest matching country's risk weight, or the default if none matches —
+    see ``_location_matches`` for the word-boundary matching this relies on."""
     loc = (location or '').lower()
+    tokens = _location_tokens(location)
     best = _DEFAULT_COUNTRY_RISK
     for country, risk in COUNTRY_RISK.items():
-        if country in loc and risk > best:
+        if _location_matches(country, loc, tokens) and risk > best:
             best = risk
     return best
 
@@ -250,7 +333,8 @@ def route_event_to_weighted_symbols(
 
     weighted: list[dict] = []
     for sym in symbols:
-        affinity = SYMBOL_AFFINITY.get((category, sym), _DEFAULT_SYMBOL_AFFINITY)
+        calibrated = _load_calibrated_affinity()
+        affinity = calibrated.get((category, sym), SYMBOL_AFFINITY.get((category, sym), _DEFAULT_SYMBOL_AFFINITY))
         # Direction is the sentiment sign times the symbol's polarity: a safe
         # haven / fear gauge (negative affinity) inverts, so a negative event
         # lifts it while equities fall. Magnitude uses |affinity|.
@@ -274,11 +358,15 @@ def route_event_to_symbols(
     symbols: list[str] = []
 
     for slug in topic_slugs:
-        symbols.extend(TOPIC_TO_SYMBOLS.get(slug, []))
+        slug_lower = (slug or '').lower()
+        for keyword, syms in TOPIC_KEYWORD_TO_SYMBOLS:
+            if keyword in slug_lower:
+                symbols.extend(syms)
 
     loc_lower = (location or '').lower()
+    loc_tokens = _location_tokens(location)
     for cat, region, syms in CATEGORY_REGION_RULES:
-        if cat == category and (not region or region in loc_lower):
+        if cat == category and (not region or _location_matches(region, loc_lower, loc_tokens)):
             symbols.extend(syms)
 
     if not symbols:

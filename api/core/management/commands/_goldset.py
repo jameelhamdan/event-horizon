@@ -1,18 +1,8 @@
-"""Hydrated gold-set accuracy harness — fast, deterministic fix→measure loop.
-
-Hydrates a fixed set of real article URLs ONCE (via services.data.bodies, same
-as production) and caches the body to disk; re-runs load the cache and re-run
-annotate+refine, so iterating on annotator/refiner/taxonomy is a sub-minute
-loop with no re-fetching. Prints category accuracy vs the hand-assigned gold
-label + every miss. Run from api/:  .venv/bin/python -m scripts.goldset_eval
+"""Hand-labeled gold set for ``manage.py goldset_eval`` — (url, gold_category)
+pairs, balanced across categories, with every known miss (marked ``# MISS``)
+kept alongside correct cases as regression guards. Split out of the command
+module so the command itself stays a thin runner over this fixed data set.
 """
-import json, os, sys
-from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'settings.base')
-import django; django.setup()
-
-CACHE = Path('/private/tmp/claude-501/-Users-jameel-projects-happinga-meter/bb5694eb-ae27-4a6c-b59f-39fb0e839ec7/scratchpad/goldset_cache.json')
 
 # (url, gold_category). Balanced across categories; includes every known miss
 # (marked # MISS) plus correct cases as regression guards.
@@ -75,57 +65,3 @@ GOLD = [
     ('https://www.syriahr.com/en/337635/', 'political'),  # anti-Turkish riots
     ('https://www.wired.com/story/institute-museum-library-services-layoffs/', 'political'),  # DOGE libraries
 ]
-
-
-def hydrate():
-    from services.data.bodies import fetch_article_page, fetch_wayback_page, is_junk_page_title
-    cache = json.loads(CACHE.read_text()) if CACHE.exists() else {}
-    changed = False
-    for url, _ in GOLD:
-        if url in cache:
-            continue
-        title, body = fetch_article_page(url)
-        if not body or is_junk_page_title(title):
-            wb_t, wb_b = fetch_wayback_page(url)
-            if wb_b:
-                title, body = wb_t, wb_b
-        cache[url] = {'title': title or '', 'content': body or ''}
-        changed = True
-        print(f'  hydrated ({len(body or "")}c): {url[:70]}')
-    if changed:
-        CACHE.write_text(json.dumps(cache))
-    return cache
-
-
-def main():
-    from core.models import ArticleDocument
-    from services.processing.annotator import ESCALATE_BELOW, NLPAnnotator
-    from services.processing.refiner import LLMRefiner
-    cache = hydrate()
-
-    docs, gold, hydrated_urls = [], [], []
-    for url, g in GOLD:
-        c = cache.get(url, {})
-        if not c.get('content'):
-            continue
-        docs.append(ArticleDocument(id=str(len(docs)), title=c['title'], content=c['content'], source_code='gold', published_on=''))
-        gold.append(g); hydrated_urls.append(url)
-
-    feats = NLPAnnotator().annotate_batch(docs, lite_flags=True)
-    cats = [f.category for f in feats]
-    flagged = [i for i, f in enumerate(feats) if f.llm_error is None and f.confidence < ESCALATE_BELOW]
-    verdicts = LLMRefiner().judge([(docs[i].title, docs[i].content) for i in flagged])
-    for i, v in zip(flagged, verdicts):
-        if v: cats[i] = v['category']
-
-    hits = 0; misses = []
-    for url, g, cat, doc in zip(hydrated_urls, gold, cats, docs):
-        if cat == g: hits += 1
-        else: misses.append((cat, g, doc.title[:50]))
-    print(f'\nHydrated gold set: {hits}/{len(gold)} = {hits/len(gold):.0%} category-correct')
-    for cat, g, t in misses:
-        print(f'  MISS got={cat:<10} gold={g:<10} {t}')
-
-
-if __name__ == '__main__':
-    main()

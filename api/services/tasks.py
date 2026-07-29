@@ -1000,29 +1000,19 @@ def backfill_prices_task(
 
 
 @shared_task(**_RETRY_KW)
-def train_forecast_model_task() -> int:
-    """Train the LightGBM classifier + regressor for every configured horizon."""
+def train_forecast_model_task(symbols: list[str] | None = None) -> int:
+    """Train a SymbolForecastModel for every (panel symbol, horizon) pair —
+    one model per symbol, each with its own tuned hyperparameters (see
+    services/forecasting/model.py's module docstring for why). Pass
+    ``symbols`` to retrain only a subset instead of the whole panel."""
     from django.conf import settings
     if not settings.FORECAST_ENABLED:
         return 0
-    from services.forecasting import features, model
+    from services.forecasting.routing import get_panel_symbols
+    from services.forecasting.training import train_panel
 
-    end = datetime.now(dt_timezone.utc)
-    start = end - timedelta(days=settings.FORECAST_TRAIN_WINDOW_DAYS + 60)
-    frame = features.build_training_frame(
-        start=start, end=end, horizons=settings.FORECAST_HORIZONS_DAYS, include_events=True,
-    )
-    if frame.empty:
-        return 0
-    trained = 0
-    for h in settings.FORECAST_HORIZONS_DAYS:
-        try:
-            model.train(frame, h)
-            trained += 1
-        except RuntimeError as exc:
-            import logging
-            logging.getLogger(__name__).warning('[forecast] train h%d skipped: %s', h, exc)
-    return trained
+    result = train_panel(symbols or list(get_panel_symbols()), list(settings.FORECAST_HORIZONS_DAYS))
+    return result['trained']
 
 
 @shared_task
@@ -1031,7 +1021,8 @@ def run_forecast_task() -> int:
     from django.conf import settings
     if not settings.FORECAST_ENABLED:
         return 0
-    from services.forecasting import features, model, rationale as rationale_svc
+    from services.forecasting import features, rationale as rationale_svc
+    from services.forecasting.model import SymbolForecastModel
     from services.market_symbols import get_symbol_meta
     from core import models as core_models
 
@@ -1046,7 +1037,7 @@ def run_forecast_task() -> int:
     # depend on horizon, so generate it once per symbol and reuse across both.
     rationale_by_symbol: dict[str, str] = {}
     for h in settings.FORECAST_HORIZONS_DAYS:
-        for p in model.predict(fm, h):
+        for p in SymbolForecastModel.predict_batch(fm, h):
             symbol = p['symbol']
             stream_key = symbol_meta.get(symbol, ('', ''))[0]
             if symbol not in rationale_by_symbol:

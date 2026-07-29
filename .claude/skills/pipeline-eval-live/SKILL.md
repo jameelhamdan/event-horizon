@@ -33,22 +33,22 @@ automatically from `pyproject.toml` on first invocation):
 # Full grid: every enabled RSS source x every month, 2020-2026 (the "official"
 # validation run — thousands of cells, one or more live HTTP fetches each; can
 # take hours. Run it in the background and let it finish rather than blocking on it)
-uv run python -m scripts.eval_pipeline_live --start-year 2020 --end-year 2026
+python manage.py eval_pipeline_live --start-year 2020 --end-year 2026
 
 # Local/fast check: capped, shuffled sample across the whole grid — 50 cells
 # is the default fast local sanity check (not just the first N months of the
 # first few sources — cells are shuffled first, so a small --limit still spans
 # many sources)
-uv run python -m scripts.eval_pipeline_live --start-year 2020 --end-year 2026 --seed 42 --limit 50
+python manage.py eval_pipeline_live --start-year 2020 --end-year 2026 --seed 42 --limit 50
 
 # Quick check: fewer months per year, or specific sources
-uv run python -m scripts.eval_pipeline_live --start-year 2022 --end-year 2024 --months 3
-uv run python -m scripts.eval_pipeline_live --source bbc-world --source brookings --start-year 2020 --end-year 2026
+python manage.py eval_pipeline_live --start-year 2022 --end-year 2024 --months 3
+python manage.py eval_pipeline_live --source bbc-world --source brookings --start-year 2020 --end-year 2026
 
 # A/B a different refine judge against the same seeded sample (Phase 3 of the
 # accuracy-improvement plan — zeroshot is the settings.REFINE_PROVIDER default)
-uv run python -m scripts.eval_pipeline_live --seed 42 --limit 50 --refine-provider ollama
-uv run python -m scripts.eval_pipeline_live --seed 42 --limit 50 --refine-provider cloud
+python manage.py eval_pipeline_live --seed 42 --limit 50 --refine-provider ollama
+python manage.py eval_pipeline_live --seed 42 --limit 50 --refine-provider cloud
 ```
 
 ### Faster: sample already-ingested articles from production (`--from-prod-api`)
@@ -71,16 +71,16 @@ cd api
 
 # Classify prod's STORED content (zero fetching) and show each row's fresh
 # label next to prod's stored label (a "(prod: ...)" suffix flags drift)
-uv run python -m scripts.eval_pipeline_live --from-prod-api --year 2025 --month 7 --limit 30
+python manage.py eval_pipeline_live --from-prod-api --year 2025 --month 7 --limit 30
 
 # A/B an extraction change (e.g. bodies.py): --rehydrate re-fetches each URL
 # through the CURRENT bodies.py extractor + Wayback fallback instead of reusing
 # prod's stored content — diff this run's labels against the non-rehydrate run
 # above to see what the extractor change fixes.
-uv run python -m scripts.eval_pipeline_live --from-prod-api --year 2025 --month 7 --limit 30 --rehydrate
+python manage.py eval_pipeline_live --from-prod-api --year 2025 --month 7 --limit 30 --rehydrate
 
 # Narrow to a day and/or specific sources
-uv run python -m scripts.eval_pipeline_live --from-prod-api --year 2025 --month 7 --day 28 --source npr-world --source brookings
+python manage.py eval_pipeline_live --from-prod-api --year 2025 --month 7 --day 28 --source npr-world --source brookings
 ```
 
 Writes `results/eval_pipeline_live/pipeline_eval_<timestamp>.json` — one row
