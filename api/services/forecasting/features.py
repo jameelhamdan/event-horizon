@@ -23,6 +23,13 @@ EVENT_WINDOWS = (1, 7)              # days — collapsed from (1, 3, 7): sum/cnt
                                      # near-duplicate columns on ~400-row-per-symbol datasets
 SENT_WINDOW = 3                    # days for sentiment aggregation
 CATEGORIES = ('conflict', 'economic', 'political', 'disaster', 'health')
+# Cross-asset regime/conditioning symbols — NOT panel/forecast targets, just extra
+# as-of price context every symbol's model gets (e.g. SPY's model currently never
+# sees VIX; GC=F/EURUSD=X never see the dollar index or yields). Safe against a
+# symbol appearing in both sets (macro features would just duplicate its own price
+# features) since the current panel (CL=F/GC=F/SPY/EURUSD=X) doesn't overlap these.
+MACRO_SYMBOLS = ('^VIX', 'DX-Y.NYB', '^TNX')
+_MACRO_COL_PREFIX = {'^VIX': 'vix', 'DX-Y.NYB': 'dxy', '^TNX': 'tnx'}
 MIN_HISTORY = 25                   # bars required before a row is usable
 META_COLS = ('symbol', 'date', 'close')
 
@@ -61,11 +68,16 @@ def _load_bars(symbols):
     return out
 
 
-def _load_events(start, end, router=None):
+def _load_events(start, end, router=None, min_weight=0.0):
     """Return events sorted by latest_article_at; each as a light dict.
 
     ``router`` (optional 'llm'/'rules') filters by ``Event.router_source`` — used by the
-    backtest to compare rule-routed vs LLM-routed event features.
+    backtest to compare rule-routed vs LLM-routed event features. ``min_weight`` drops
+    per-symbol routed weights with |weight| below the threshold (the event itself is kept
+    if any of its other symbol weights still clear it) — a grid test over this threshold
+    found routing confidence correlates with direction accuracy on realized hits (0.51 at
+    no filter -> 0.56 at |weight|>=0.3, `.claude/jobs/24b50bbb/tmp/routing_grid.py`), so a
+    "high-confidence only" events arm is a real, data-driven option, not just noise removal.
     """
     from core.models import Event
 
@@ -82,9 +94,11 @@ def _load_events(start, end, router=None):
             sym = ind.get('symbol')
             if sym:
                 try:
-                    weights[sym] = float(ind.get('weight') or 0.0)
+                    w = float(ind.get('weight') or 0.0)
                 except (TypeError, ValueError):
-                    pass
+                    continue
+                if abs(w) >= min_weight:
+                    weights[sym] = w
         events.append({
             't': to_utc_ts(e['latest_article_at']),
             'w': weights,
@@ -98,6 +112,25 @@ def _load_events(start, end, router=None):
 
 
 # ── feature computation ─────────────────────────────────────────────────────────
+
+def _calendar_features(t):
+    """Cyclical day-of-week / month-of-year encoding — sin/cos so e.g. Friday and
+    Monday (or December and January) are close in feature space instead of a raw
+    integer treating them as maximally far apart. Pure function of the timestamp,
+    so this can never leak future information. FOMC/CPI-release-proximity was
+    considered but dropped: it needs an accurate, maintained calendar of future
+    meeting dates to be trustworthy, which this repo has no source of truth for."""
+    import numpy as np
+
+    dow = t.dayofweek  # 0=Mon..4=Fri for trading days
+    month = t.month
+    return {
+        'dow_sin': float(np.sin(2 * np.pi * dow / 5)),
+        'dow_cos': float(np.cos(2 * np.pi * dow / 5)),
+        'month_sin': float(np.sin(2 * np.pi * (month - 1) / 12)),
+        'month_cos': float(np.cos(2 * np.pi * (month - 1) / 12)),
+    }
+
 
 def _rsi(series, period=14):
     diff = series.diff().dropna()
@@ -137,7 +170,14 @@ def _price_features(close, volume, t):
 
 
 def _event_features(window_events, symbol, t):
-    """Aggregate routed events (already pre-sliced to last max(EVENT_WINDOWS) days)."""
+    """Aggregate routed events (already pre-sliced to last max(EVENT_WINDOWS) days).
+
+    ``evw_cnt``/``evw_sum`` are raw counts — 3 events touching this symbol means
+    something different on a quiet news day vs. a day with a hundred events routed
+    across the whole panel. ``evw_share_{w}d`` normalizes count by total routed-event
+    volume in the same window (all symbols, all categories) — this symbol's share of
+    attention, not an absolute count that drifts with overall news volume.
+    """
     feat = {}
     for w in EVENT_WINDOWS:
         feat[f'evw_sum_{w}d'] = 0.0
@@ -145,6 +185,7 @@ def _event_features(window_events, symbol, t):
         feat[f'evw_maxabs_{w}d'] = 0.0
     fb_vals, sent_vals = [], []
     cat_cnt = {c: 0.0 for c in CATEGORIES}
+    total_cnt = {w: 0.0 for w in EVENT_WINDOWS}
 
     for e in window_events:
         weight = e['w'].get(symbol)
@@ -152,6 +193,9 @@ def _event_features(window_events, symbol, t):
         # negative value, which would flip the exp() decay into amplification.
         age_days = max(0.0, (t - e['t']).total_seconds() / 86400.0)
         touches = weight is not None and weight != 0.0
+        for w in EVENT_WINDOWS:
+            if age_days <= w:
+                total_cnt[w] += 1.0
         if touches:
             for w in EVENT_WINDOWS:
                 if age_days <= w:
@@ -166,6 +210,9 @@ def _event_features(window_events, symbol, t):
                 if e['category'] in cat_cnt:
                     cat_cnt[e['category']] += 1.0
 
+    for w in EVENT_WINDOWS:
+        feat[f'evw_share_{w}d'] = feat[f'evw_cnt_{w}d'] / total_cnt[w] if total_cnt[w] else 0.0
+
     feat['news_finbert_mean'] = (sum(fb_vals) / len(fb_vals)) if fb_vals else 0.0
     feat['news_finbert_min'] = min(fb_vals) if fb_vals else 0.0
     feat['news_sentiment_mean'] = (sum(sent_vals) / len(sent_vals)) if sent_vals else 0.0
@@ -178,10 +225,52 @@ def _zero_event_features():
     """All event features set to 0 — for the price-only ablation arm."""
     feat = {}
     for w in EVENT_WINDOWS:
-        feat[f'evw_sum_{w}d'] = feat[f'evw_cnt_{w}d'] = feat[f'evw_maxabs_{w}d'] = 0.0
+        feat[f'evw_sum_{w}d'] = feat[f'evw_cnt_{w}d'] = feat[f'evw_maxabs_{w}d'] = feat[f'evw_share_{w}d'] = 0.0
     feat['news_finbert_mean'] = feat['news_finbert_min'] = feat['news_sentiment_mean'] = 0.0
     for c in CATEGORIES:
         feat[f'cat_{c}'] = 0.0
+    return feat
+
+
+def _load_macro_bars():
+    """VIX/DXY/10Y-yield bars for cross-asset conditioning — see MACRO_SYMBOLS.
+    Reuses ``_load_bars`` (same MIN_HISTORY gate); a series with too little
+    local history simply contributes zero-valued columns via ``_zero_macro_features``."""
+    return _load_bars(list(MACRO_SYMBOLS))
+
+
+def _macro_features(macro_bars, t):
+    """Level + 1d return for each macro series, lagged ONE EXTRA bar (``t-1``,
+    not ``t``) versus how the symbol's own price features use ``t`` — a deliberate
+    safety margin beyond the codebase's normal as-of convention. Verified empirically
+    (`.claude/jobs/24b50bbb/tmp/leak_check.py`, 2026-07-30): using the same-day (``t``)
+    DX-Y.NYB/^TNX close pushed EURUSD=X price-only ROC-AUC to 0.657 — a THESIS.md
+    §12.2 red-flag magnitude — which collapsed to 0.480 (chance, same as no macro
+    features at all) under this one-bar lag. DX-Y.NYB is mechanically derived from
+    EUR/USD itself, and different yfinance tickers don't necessarily share an
+    identical daily bar cutoff, so a same-day cross-symbol join risks a same-day
+    look-ahead that a same-symbol join (price_features' own ``s.loc[:t]``) doesn't
+    have. Cross-asset features here are still an open lead worth reusing later, but
+    only under this stricter lag."""
+    feat = {}
+    for sym in MACRO_SYMBOLS:
+        prefix = _MACRO_COL_PREFIX[sym]
+        df = macro_bars.get(sym)
+        s = df['close'].loc[:t] if df is not None else None
+        if s is None or len(s) < 3:
+            feat[f'{prefix}_level'] = 0.0
+            feat[f'{prefix}_ret_1d'] = 0.0
+            continue
+        feat[f'{prefix}_level'] = float(s.iloc[-2])
+        feat[f'{prefix}_ret_1d'] = float(s.iloc[-2] / s.iloc[-3] - 1.0) if s.iloc[-3] else 0.0
+    return feat
+
+
+def _zero_macro_features():
+    feat = {}
+    for sym in MACRO_SYMBOLS:
+        prefix = _MACRO_COL_PREFIX[sym]
+        feat[f'{prefix}_level'] = feat[f'{prefix}_ret_1d'] = 0.0
     return feat
 
 
@@ -192,10 +281,12 @@ def _symbol_onehot(symbol):
 # ── frame builders ──────────────────────────────────────────────────────────────
 
 def build_training_frame(symbols=None, start=None, end=None, horizons=(1, 5),
-                         include_events=True, router=None):
+                         include_events=True, router=None, min_event_weight=0.0):
     """Return a pandas DataFrame: one row per (symbol, date) with features + labels.
 
     Labels per horizon h: ``y_ret_{h}`` (realized return) and ``y_dir_{h}`` (1=up, 0=down).
+    ``min_event_weight`` — see ``_load_events``: drops low-confidence routed weights so
+    only events the router is confident about feed the event features.
     """
     import pandas as pd
 
@@ -204,6 +295,8 @@ def build_training_frame(symbols=None, start=None, end=None, horizons=(1, 5),
     if not bars:
         return pd.DataFrame()
 
+    macro_bars = _load_macro_bars()
+
     # Event window covers the whole frame; pad the load start by the max window.
     ev_start = start - timedelta(days=max(EVENT_WINDOWS) + 1) if start else None
     events, ev_ts = ([], [])
@@ -211,7 +304,7 @@ def build_training_frame(symbols=None, start=None, end=None, horizons=(1, 5),
         # Use the union span of all bars if no explicit start/end.
         lo = ev_start or min(df.index.min() for df in bars.values()).to_pydatetime()
         hi = end or max(df.index.max() for df in bars.values()).to_pydatetime()
-        events, ev_ts = _load_events(lo, hi, router=router)
+        events, ev_ts = _load_events(lo, hi, router=router, min_weight=min_event_weight)
 
     rows = []
     max_h = max(horizons)
@@ -229,6 +322,8 @@ def build_training_frame(symbols=None, start=None, end=None, horizons=(1, 5),
                 continue
             row = {'symbol': sym, 'date': t, 'close': float(close.iloc[pos])}
             row.update(pf)
+            row.update(_macro_features(macro_bars, t) if macro_bars else _zero_macro_features())
+            row.update(_calendar_features(t))
             if include_events and events:
                 lo_i = bisect.bisect_left(ev_ts, t - timedelta(days=max(EVENT_WINDOWS)))
                 hi_i = bisect.bisect_right(ev_ts, t)
@@ -246,7 +341,8 @@ def build_training_frame(symbols=None, start=None, end=None, horizons=(1, 5),
     return pd.DataFrame(rows)
 
 
-def build_feature_matrix(as_of_date=None, symbols=None, include_events=True, router=None):
+def build_feature_matrix(as_of_date=None, symbols=None, include_events=True, router=None,
+                         min_event_weight=0.0):
     """Return one feature row per symbol as-of ``as_of_date`` (latest bar <= as_of). No labels."""
     import pandas as pd
 
@@ -255,12 +351,14 @@ def build_feature_matrix(as_of_date=None, symbols=None, include_events=True, rou
     if not bars:
         return pd.DataFrame()
 
+    macro_bars = _load_macro_bars()
+
     t_cut = to_utc_ts(as_of_date) if as_of_date else None
     events, ev_ts = ([], [])
     if include_events:
         hi = (as_of_date or max(df.index.max() for df in bars.values()).to_pydatetime())
         lo = hi - timedelta(days=max(EVENT_WINDOWS) + 1)
-        events, ev_ts = _load_events(lo, hi, router=router)
+        events, ev_ts = _load_events(lo, hi, router=router, min_weight=min_event_weight)
 
     rows = []
     for sym, df in bars.items():
@@ -273,6 +371,8 @@ def build_feature_matrix(as_of_date=None, symbols=None, include_events=True, rou
             continue
         row = {'symbol': sym, 'date': t, 'close': float(s['close'].iloc[-1])}
         row.update(pf)
+        row.update(_macro_features(macro_bars, t) if macro_bars else _zero_macro_features())
+        row.update(_calendar_features(t))
         if include_events and events:
             lo_i = bisect.bisect_left(ev_ts, t - timedelta(days=max(EVENT_WINDOWS)))
             hi_i = bisect.bisect_right(ev_ts, t)

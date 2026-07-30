@@ -433,8 +433,19 @@ LLM_ROUTES = {
 FORECAST_ENABLED = config('FORECAST_ENABLED', default=True, cast=bool)
 FORECAST_MODEL_DIR = str(BACKEND_DIR / 'forecast_models')
 FORECAST_HORIZONS_DAYS = [1, 5]    # trading-day horizons trained + served
-FORECAST_TRAIN_WINDOW_DAYS = 540
+# 1160d covers back to ~Jun 2023 (+60d feature-warmup lookback train_panel/backtest add on
+# top of this) — widened from 540d for more per-symbol training history (2026-07-30).
+FORECAST_TRAIN_WINDOW_DAYS = 1160
 FORECAST_ROUTER = 'rules'          # deterministic event→symbol routing (no LLM calls); tagged onto Event/Forecast.router_source
+# Drop routed event weights with |weight| below this before they feed the events-arm
+# features (services/forecasting/features.py::_load_events). A per-symbol/horizon grid
+# test (2026-07-30, 4 thresholds x 4 symbols x 2 horizons, 2yr walk-forward) found the
+# best threshold varies per pair (0.0-0.3) but 0.1 is at or near the best for most pairs
+# and never the worst; a single global value is used rather than per-symbol thresholds
+# picked from a 4-point grid, since selecting the best of several thresholds per
+# (symbol, horizon) cell on ~500-row samples without significance-testing each one would
+# repeat the exact overfitting risk gating.py's own docstring warns about.
+FORECAST_MIN_EVENT_WEIGHT = 0.1
 
 # ── Celery ────────────────────────────────────────────────────────────────────
 _REDIS_URL = config('REDIS_URL', default='redis://localhost:6379/0')

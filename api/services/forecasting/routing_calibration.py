@@ -57,6 +57,11 @@ PRIOR_STRENGTH_DAYS = 200  # shrink=0.5 at n_days=200; matches Phase D's finding
                            # ~120 days alone wasn't trustworthy for a full override
 BOOTSTRAP_N = 500
 _AFFINITY_FLOOR, _AFFINITY_CEIL = 0.1, 1.0
+# Ranges matched to each hardcoded table's own natural spread (routing.py):
+# SUB_CATEGORY_AFFINITY runs ~0.4 (healthcare-system) to 1.0 (war/monetary-policy);
+# COUNTRY_RISK runs 0.5 (default floor) to 1.0 (united states).
+_SUBCAT_FLOOR, _SUBCAT_CEIL = 0.4, 1.0
+_COUNTRY_RISK_FLOOR, _COUNTRY_RISK_CEIL = 0.5, 1.0
 
 
 def _entry_position(df, t):
@@ -93,6 +98,50 @@ def _event_exposure(category, location, sub_categories, avg_finbert, avg_sentime
     sent_mag = min(abs(sent), 1.0)
     intensity_factor = 1.0 if intensity is None else 0.6 + 0.4 * max(0.0, min(intensity, 1.0))
     return sentiment_sign * sub_affinity * crisk * max(sent_mag, 0.1) * intensity_factor
+
+
+def _dominant_subcat(sub_categories):
+    """Which sub-category on this event actually drives ``sub_affinity`` (the
+    max-affinity one, per routing.py's ``max(..., key=affinity)`` rule) — the
+    grouping key ``calibrate_sub_category_affinity`` needs, since the hardcoded
+    table is one scalar per sub-category label, not per (category, symbol)."""
+    from .routing import SUB_CATEGORY_AFFINITY
+
+    subs = sub_categories or []
+    if not subs:
+        return None
+    return max(subs, key=lambda sc: SUB_CATEGORY_AFFINITY.get(sc, 0.6))
+
+
+def _unsigned_event_exposure(category, location, sub_categories, avg_finbert, avg_sentiment,
+                             intensity, exclude: str, dominant_sub=None):
+    """Every factor of the weight formula except ``symbol_affinity`` AND
+    whichever of {'sub_category', 'country_risk'} is named in ``exclude`` — used
+    by calibrate_sub_category_affinity/calibrate_country_risk, which fit that
+    excluded factor instead. Returns (exposure_rest, sentiment_sign) — the sign
+    is needed by the caller to pre-sign the realized return the same way
+    ``route_event_to_weighted_symbols`` signs its weight, since sub-category and
+    country-risk are unsigned magnitude multipliers, not sign-carrying like
+    symbol_affinity."""
+    from .routing import (
+        SUB_CATEGORY_AFFINITY, _category_adjusted_sentiment, _country_risk,
+        asymmetric_sentiment, select_route_sentiment,
+    )
+
+    if exclude == 'sub_category':
+        sub_affinity = 1.0
+    else:
+        subs = sub_categories or []
+        sub_affinity = SUB_CATEGORY_AFFINITY.get(dominant_sub, 0.6) if dominant_sub else max(
+            (SUB_CATEGORY_AFFINITY.get(sc, 0.6) for sc in subs), default=0.6,
+        )
+    crisk = 1.0 if exclude == 'country_risk' else _country_risk(location)
+    raw_sent = select_route_sentiment(avg_finbert, avg_sentiment)
+    sent = asymmetric_sentiment(_category_adjusted_sentiment(category, raw_sent))
+    sentiment_sign = 1.0 if sent >= 0 else -1.0
+    sent_mag = min(abs(sent), 1.0)
+    intensity_factor = 1.0 if intensity is None else 0.6 + 0.4 * max(0.0, min(intensity, 1.0))
+    return sub_affinity * crisk * max(sent_mag, 0.1) * intensity_factor, sentiment_sign
 
 
 def _bootstrap_beta_stability(X, y, n_boot: int = BOOTSTRAP_N, seed: int = 0) -> float:
@@ -155,7 +204,9 @@ def calibrate_symbol_affinity(calib_end: datetime, horizon: int = 1,
     daily: dict[tuple[str, str, object], dict] = {}
     for e in events:
         category = e['category'] or 'general'
-        symbols = route_event_to_symbols(category, e['location_name'] or '', e['topic_slugs'] or [])
+        symbols = route_event_to_symbols(
+            category, e['location_name'] or '', e['topic_slugs'] or [], e['sub_categories'] or [],
+        )
         if not symbols:
             continue
         exposure = _event_exposure(
@@ -246,17 +297,266 @@ def calibrate_symbol_affinity(calib_end: datetime, horizon: int = 1,
     return calibrated, diagnostics
 
 
+def _fit_shrunk(samples: dict, old_values: dict, default_old: float, floor: float, ceil: float):
+    """Shared normalize+shrink step for the two unsigned factors below
+    (calibrate_sub_category_affinity/calibrate_country_risk) — betas here are
+    always positive by construction (the caller pre-signs the return), so
+    normalization is a plain min-max scale into [floor, ceil], unlike
+    calibrate_symbol_affinity's signed version which this deliberately doesn't
+    share code with, to keep the sign-preserving logic there easy to audit on
+    its own. Returns (calibrated: {key: value}, shrink: {key: float})."""
+    import numpy as np
+
+    raw_beta, stability = {}, {}
+    for key, pts in samples.items():
+        X = np.array([p[0] for p in pts])
+        y = np.array([p[1] for p in pts])
+        denom = float(np.dot(X, X))
+        if denom < 1e-9:
+            continue
+        raw_beta[key] = float(np.dot(X, y) / denom)
+        stability[key] = _bootstrap_beta_stability(X, y)
+
+    if not raw_beta:
+        return {}, {}
+
+    mags = [abs(v) for v in raw_beta.values()]
+    lo, hi = min(mags), max(mags)
+
+    def _normalize(v: float) -> float:
+        if hi <= lo:
+            return ceil
+        return floor + (ceil - floor) * (abs(v) - lo) / (hi - lo)
+
+    calibrated, shrink_map = {}, {}
+    for key, beta in raw_beta.items():
+        n = len(samples[key])
+        shrink = stability[key] * (n / (n + PRIOR_STRENGTH_DAYS))
+        old = old_values.get(key, default_old)
+        calibrated[key] = round(shrink * _normalize(beta) + (1 - shrink) * old, 4)
+        shrink_map[key] = round(shrink, 3)
+    return calibrated, shrink_map
+
+
+def calibrate_sub_category_affinity(calib_end: datetime, horizon: int = 1,
+                                    min_days: int = MIN_DAYS_FLOOR) -> tuple[dict, list[dict]]:
+    """Fit ``SUB_CATEGORY_AFFINITY`` (one scalar per sub-category, shared across
+    every category/symbol) against realized returns — same OLS-through-origin +
+    empirical-Bayes shrinkage idea as ``calibrate_symbol_affinity``, but the
+    factor being fit is unsigned (a pure magnitude multiplier), so the realized
+    return is pre-signed by every OTHER sign-determining factor
+    (sentiment x symbol-affinity polarity) before the fit — see
+    ``_unsigned_event_exposure``. Grouped by (dominant sub-category, symbol,
+    trading day) to avoid the same pseudo-replication ``calibrate_symbol_affinity``
+    guards against, then pooled per sub-category across every symbol it ever
+    routes through (unlike symbol_affinity, this is not a per-symbol table)."""
+    import numpy as np
+    from core.models import Event
+
+    from .features import _load_bars, to_utc_ts
+    from .routing import (
+        SUB_CATEGORY_AFFINITY, SYMBOL_AFFINITY, _DEFAULT_SYMBOL_AFFINITY,
+        get_panel_symbols, route_event_to_symbols,
+    )
+
+    panel = get_panel_symbols()
+    bars = _load_bars(panel)
+    calib_end = calib_end if calib_end.tzinfo else calib_end.replace(tzinfo=timezone.utc)
+    events = Event.objects.filter(latest_article_at__lt=calib_end).values(
+        'category', 'location_name', 'topic_slugs', 'sub_categories',
+        'avg_finbert_sentiment', 'avg_sentiment', 'avg_intensity', 'latest_article_at',
+    )
+
+    daily: dict[tuple[str, str, object], dict] = {}
+    for e in events:
+        subs = e['sub_categories'] or []
+        dom = _dominant_subcat(subs)
+        if dom is None:
+            continue
+        category = e['category'] or 'general'
+        symbols = route_event_to_symbols(
+            category, e['location_name'] or '', e['topic_slugs'] or [], e['sub_categories'] or [],
+        )
+        if not symbols:
+            continue
+        exposure_rest, sign = _unsigned_event_exposure(
+            category, e['location_name'] or '', subs, e['avg_finbert_sentiment'],
+            e['avg_sentiment'], e['avg_intensity'], exclude='sub_category', dominant_sub=dom,
+        )
+        t = to_utc_ts(e['latest_article_at'])
+        for sym in symbols:
+            df = bars.get(sym)
+            if df is None:
+                continue
+            pos = _entry_position(df, t)
+            if pos is None:
+                continue
+            ret = _forward_return(df, pos, horizon)
+            if ret is None:
+                continue
+            affinity = SYMBOL_AFFINITY.get((category, sym), _DEFAULT_SYMBOL_AFFINITY)
+            polarity = 1.0 if affinity >= 0 else -1.0
+            signed_ret = ret * sign * polarity
+            key = (dom, sym, df.index[pos])
+            rec = daily.setdefault(key, {'exposure': 0.0, 'ret': signed_ret, 'n_events': 0})
+            rec['exposure'] += exposure_rest
+            rec['n_events'] += 1
+
+    samples: dict[str, list[tuple[float, float]]] = defaultdict(list)
+    event_counts: dict[str, int] = defaultdict(int)
+    for (dom, _sym, _day), rec in daily.items():
+        samples[dom].append((rec['exposure'], rec['ret']))
+        event_counts[dom] += rec['n_events']
+
+    diagnostics: list[dict] = []
+    fit_samples: dict[str, list[tuple[float, float]]] = {}
+    for dom, pts in samples.items():
+        old_affinity = SUB_CATEGORY_AFFINITY.get(dom, 0.6)
+        if len(pts) < min_days:
+            diagnostics.append({
+                'sub_category': dom, 'n_days': len(pts), 'n_events': event_counts[dom],
+                'old_affinity': old_affinity, 'note': f'below min_days floor ({min_days}) — kept hardcoded value',
+            })
+            continue
+        fit_samples[dom] = pts
+
+    old_values = {dom: SUB_CATEGORY_AFFINITY.get(dom, 0.6) for dom in fit_samples}
+    calibrated, shrink_map = _fit_shrunk(fit_samples, old_values, 0.6, _SUBCAT_FLOOR, _SUBCAT_CEIL)
+
+    for dom, pts in fit_samples.items():
+        row = {
+            'sub_category': dom, 'n_days': len(pts), 'n_events': event_counts[dom],
+            'old_affinity': SUB_CATEGORY_AFFINITY.get(dom, 0.6),
+        }
+        if dom in calibrated:
+            row['shrink'] = shrink_map[dom]
+            row['new_affinity'] = calibrated[dom]
+        else:
+            row['note'] = 'zero-variance exposure — kept hardcoded value'
+        diagnostics.append(row)
+
+    return calibrated, diagnostics
+
+
+def calibrate_country_risk(calib_end: datetime, horizon: int = 1,
+                           min_days: int = MIN_DAYS_FLOOR) -> tuple[dict, list[dict]]:
+    """Fit ``COUNTRY_RISK`` (one scalar per country, shared across every category/
+    symbol) against realized returns — same approach as
+    ``calibrate_sub_category_affinity`` above, grouped by (matched country key,
+    symbol, trading day) via ``routing._matched_country_key`` — the same
+    word-boundary match the served router uses, so calibration groups events
+    exactly the way they'd actually be routed, not a re-derived location string."""
+    from core.models import Event
+
+    from .features import _load_bars, to_utc_ts
+    from .routing import (
+        COUNTRY_RISK, SYMBOL_AFFINITY, _DEFAULT_SYMBOL_AFFINITY,
+        _matched_country_key, get_panel_symbols, route_event_to_symbols,
+    )
+
+    panel = get_panel_symbols()
+    bars = _load_bars(panel)
+    calib_end = calib_end if calib_end.tzinfo else calib_end.replace(tzinfo=timezone.utc)
+    events = Event.objects.filter(latest_article_at__lt=calib_end).values(
+        'category', 'location_name', 'topic_slugs', 'sub_categories',
+        'avg_finbert_sentiment', 'avg_sentiment', 'avg_intensity', 'latest_article_at',
+    )
+
+    daily: dict[tuple[str, str, object], dict] = {}
+    for e in events:
+        location = e['location_name'] or ''
+        key_country = _matched_country_key(location)
+        if key_country is None:
+            continue
+        category = e['category'] or 'general'
+        symbols = route_event_to_symbols(category, location, e['topic_slugs'] or [], e['sub_categories'] or [])
+        if not symbols:
+            continue
+        exposure_rest, sign = _unsigned_event_exposure(
+            category, location, e['sub_categories'], e['avg_finbert_sentiment'],
+            e['avg_sentiment'], e['avg_intensity'], exclude='country_risk',
+        )
+        t = to_utc_ts(e['latest_article_at'])
+        for sym in symbols:
+            df = bars.get(sym)
+            if df is None:
+                continue
+            pos = _entry_position(df, t)
+            if pos is None:
+                continue
+            ret = _forward_return(df, pos, horizon)
+            if ret is None:
+                continue
+            affinity = SYMBOL_AFFINITY.get((category, sym), _DEFAULT_SYMBOL_AFFINITY)
+            polarity = 1.0 if affinity >= 0 else -1.0
+            signed_ret = ret * sign * polarity
+            key = (key_country, sym, df.index[pos])
+            rec = daily.setdefault(key, {'exposure': 0.0, 'ret': signed_ret, 'n_events': 0})
+            rec['exposure'] += exposure_rest
+            rec['n_events'] += 1
+
+    samples: dict[str, list[tuple[float, float]]] = defaultdict(list)
+    event_counts: dict[str, int] = defaultdict(int)
+    for (country, _sym, _day), rec in daily.items():
+        samples[country].append((rec['exposure'], rec['ret']))
+        event_counts[country] += rec['n_events']
+
+    diagnostics: list[dict] = []
+    fit_samples: dict[str, list[tuple[float, float]]] = {}
+    for country, pts in samples.items():
+        old_risk = COUNTRY_RISK.get(country, 0.5)
+        if len(pts) < min_days:
+            diagnostics.append({
+                'country': country, 'n_days': len(pts), 'n_events': event_counts[country],
+                'old_risk': old_risk, 'note': f'below min_days floor ({min_days}) — kept hardcoded value',
+            })
+            continue
+        fit_samples[country] = pts
+
+    old_values = {c: COUNTRY_RISK.get(c, 0.5) for c in fit_samples}
+    calibrated, shrink_map = _fit_shrunk(fit_samples, old_values, 0.5, _COUNTRY_RISK_FLOOR, _COUNTRY_RISK_CEIL)
+
+    for country, pts in fit_samples.items():
+        row = {
+            'country': country, 'n_days': len(pts), 'n_events': event_counts[country],
+            'old_risk': COUNTRY_RISK.get(country, 0.5),
+        }
+        if country in calibrated:
+            row['shrink'] = shrink_map[country]
+            row['new_risk'] = calibrated[country]
+        else:
+            row['note'] = 'zero-variance exposure — kept hardcoded value'
+        diagnostics.append(row)
+
+    return calibrated, diagnostics
+
+
+def _read_weights_file() -> dict:
+    from django.conf import settings
+
+    path = os.path.join(settings.FORECAST_MODEL_DIR, 'routing_weights.json')
+    try:
+        import json
+        with open(path, encoding='utf-8') as fh:
+            return json.load(fh)
+    except Exception:  # noqa: BLE001 — no artifact yet, or unreadable
+        return {}
+
+
 def write_calibrated_weights(calibrated: dict[tuple[str, str], float], calib_end: datetime,
                              horizon: int, diagnostics: list[dict]) -> str:
-    """Persist calibrated weights to the stable path ``routing.py`` loads from
-    (``FORECAST_MODEL_DIR/routing_weights.json`` — same directory model.py's
-    per-symbol joblib artifacts live in) plus a timestamped copy under
-    ``results/routing_calibration/`` via the shared ``write_report`` pattern."""
+    """Persist calibrated symbol_affinity weights to the stable path ``routing.py``
+    loads from (``FORECAST_MODEL_DIR/routing_weights.json`` — same directory
+    model.py's per-symbol joblib artifacts live in) plus a timestamped copy under
+    ``results/routing_calibration/`` via the shared ``write_report`` pattern.
+    Merges into whatever the file already has (sub_category/country_risk
+    sections, if calibrated separately) rather than clobbering them."""
     from django.conf import settings
 
     from services.utils import write_report
 
-    payload = {
+    payload = _read_weights_file()
+    payload.update({
         'generated_at': datetime.now(timezone.utc).isoformat(),
         'calib_end': calib_end.isoformat(),
         'horizon': horizon,
@@ -265,7 +565,7 @@ def write_calibrated_weights(calibrated: dict[tuple[str, str], float], calib_end
             for (cat, sym), affinity in calibrated.items()
         ],
         'diagnostics': diagnostics,
-    }
+    })
 
     stable_path = os.path.join(settings.FORECAST_MODEL_DIR, 'routing_weights.json')
     os.makedirs(settings.FORECAST_MODEL_DIR, exist_ok=True)
@@ -278,5 +578,73 @@ def write_calibrated_weights(calibrated: dict[tuple[str, str], float], calib_end
     from .routing import clear_calibrated_affinity_cache
     clear_calibrated_affinity_cache()
 
-    logger.info('[routing-calibration] wrote %d calibrated pair(s) -> %s', len(calibrated), stable_path)
+    logger.info('[routing-calibration] wrote %d calibrated symbol_affinity pair(s) -> %s', len(calibrated), stable_path)
+    return stable_path
+
+
+def write_calibrated_subcat_weights(calibrated: dict[str, float], calib_end: datetime,
+                                    horizon: int, diagnostics: list[dict]) -> str:
+    """Same merge-write idiom as ``write_calibrated_weights``, for the
+    sub_category_weights section."""
+    from django.conf import settings
+
+    from services.utils import write_report
+
+    payload = _read_weights_file()
+    payload.update({
+        'generated_at': datetime.now(timezone.utc).isoformat(),
+        'calib_end': calib_end.isoformat(),
+        'horizon': horizon,
+        'sub_category_weights': [
+            {'sub_category': sc, 'affinity': affinity} for sc, affinity in calibrated.items()
+        ],
+        'sub_category_diagnostics': diagnostics,
+    })
+
+    stable_path = os.path.join(settings.FORECAST_MODEL_DIR, 'routing_weights.json')
+    os.makedirs(settings.FORECAST_MODEL_DIR, exist_ok=True)
+    import json
+    with open(stable_path, 'w', encoding='utf-8') as fh:
+        json.dump(payload, fh, indent=2, default=str)
+
+    write_report('routing_calibration_subcat', f'{payload["generated_at"].replace(":", "")}.json', payload)
+
+    from .routing import clear_calibrated_subcat_cache
+    clear_calibrated_subcat_cache()
+
+    logger.info('[routing-calibration] wrote %d calibrated sub_category pair(s) -> %s', len(calibrated), stable_path)
+    return stable_path
+
+
+def write_calibrated_country_risk_weights(calibrated: dict[str, float], calib_end: datetime,
+                                          horizon: int, diagnostics: list[dict]) -> str:
+    """Same merge-write idiom as ``write_calibrated_weights``, for the
+    country_risk_weights section."""
+    from django.conf import settings
+
+    from services.utils import write_report
+
+    payload = _read_weights_file()
+    payload.update({
+        'generated_at': datetime.now(timezone.utc).isoformat(),
+        'calib_end': calib_end.isoformat(),
+        'horizon': horizon,
+        'country_risk_weights': [
+            {'country': c, 'risk': risk} for c, risk in calibrated.items()
+        ],
+        'country_risk_diagnostics': diagnostics,
+    })
+
+    stable_path = os.path.join(settings.FORECAST_MODEL_DIR, 'routing_weights.json')
+    os.makedirs(settings.FORECAST_MODEL_DIR, exist_ok=True)
+    import json
+    with open(stable_path, 'w', encoding='utf-8') as fh:
+        json.dump(payload, fh, indent=2, default=str)
+
+    write_report('routing_calibration_country_risk', f'{payload["generated_at"].replace(":", "")}.json', payload)
+
+    from .routing import clear_calibrated_country_risk_cache
+    clear_calibrated_country_risk_cache()
+
+    logger.info('[routing-calibration] wrote %d calibrated country_risk pair(s) -> %s', len(calibrated), stable_path)
     return stable_path

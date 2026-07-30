@@ -40,17 +40,21 @@ def train_panel(symbols: list[str], horizons: list[int], frame=None, router: str
     from . import features as feat
     from .model import SymbolForecastModel
 
+    min_weight = settings.FORECAST_MIN_EVENT_WEIGHT
+
     if use_gate:
         if frame is not None:
             raise ValueError('train_panel: use_gate=True requires frame=None (gating needs both variants)')
         end = datetime.now(timezone.utc)
         start = end - timedelta(days=settings.FORECAST_TRAIN_WINDOW_DAYS + 60)
-        frame_events = feat.build_training_frame(symbols, start, end, horizons, include_events=True, router=router)
+        frame_events = feat.build_training_frame(symbols, start, end, horizons, include_events=True,
+                                                 router=router, min_event_weight=min_weight)
         frame_price = feat.build_training_frame(symbols, start, end, horizons, include_events=False)
     elif frame is None:
         end = datetime.now(timezone.utc)
         start = end - timedelta(days=settings.FORECAST_TRAIN_WINDOW_DAYS + 60)
-        frame = feat.build_training_frame(symbols, start, end, horizons, include_events=True, router=router)
+        frame = feat.build_training_frame(symbols, start, end, horizons, include_events=True,
+                                          router=router, min_event_weight=min_weight)
 
     trained = 0
     skipped: list[tuple[str, int, str]] = []

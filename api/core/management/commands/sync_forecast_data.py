@@ -41,8 +41,10 @@ class Command(BaseCommand):
         parser.add_argument('--mongo-uri', help='Mongo source: full connection string')
         parser.add_argument('--mongo-db', help='Mongo source: database name (default: from the URI)')
         parser.add_argument('--csv-dir', help='CSV source: directory from a prior --export-csv run')
-        parser.add_argument('--days', type=int, default=600,
-                            help='Event/training window in days back from now (default 600 — '
+        from django.conf import settings
+        default_days = settings.FORECAST_TRAIN_WINDOW_DAYS + 90
+        parser.add_argument('--days', type=int, default=default_days,
+                            help=f'Event/training window in days back from now (default {default_days} — '
                                  'FORECAST_TRAIN_WINDOW_DAYS + buffer). Ignored for --source csv '
                                  '(a snapshot is already scoped at export time).')
         parser.add_argument('--symbols', nargs='*', default=self.DEFAULT_PANEL,

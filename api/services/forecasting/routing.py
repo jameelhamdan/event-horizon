@@ -103,6 +103,35 @@ CATEGORY_REGION_RULES: list[tuple[str, str, list[str]]] = [
     ('health',    '',            ['^VIX', 'SPY']),
 ]
 
+# (category, sub_category, symbols) — checked BEFORE CATEGORY_REGION_RULES, and
+# suppresses the generic '' region fallback for that category if matched (see
+# route_event_to_symbols). Added because 'economic' has exactly one rule (region='')
+# that therefore fires identically for EVERY economic event regardless of what the
+# story is actually about (monetary policy vs. an energy-supply story vs. a jobs
+# report), and 'political' similarly collapses to the same 2-3 symbols for any
+# non-US political event — this mechanically caps routing Precision@k near a fixed
+# base rate no matter how good the weight formula gets, since the SET of nominated
+# symbols never varies within a category. Only covers categories/sub-categories
+# where the current blanket default is genuinely uninformative; anything not listed
+# here falls through to the unchanged region/default behavior.
+CATEGORY_SUBCAT_RULES: list[tuple[str, str, list[str]]] = [
+    ('economic', 'energy',          ['CL=F', 'GC=F']),
+    ('economic', 'monetary-policy', ['SPY', 'GC=F', 'EURUSD=X']),
+    ('economic', 'monetary_policy', ['SPY', 'GC=F', 'EURUSD=X']),
+    ('economic', 'inflation',       ['GC=F', 'EURUSD=X']),
+    ('economic', 'trade',           ['SPY', 'EURUSD=X']),
+    ('economic', 'tariffs',         ['SPY', 'EURUSD=X']),
+    ('economic', 'trade/tariffs',   ['SPY', 'EURUSD=X']),
+    ('economic', 'markets',         ['SPY']),
+    ('economic', 'sanctions',       ['EURUSD=X', 'GC=F']),
+    ('economic', 'sanction',        ['EURUSD=X', 'GC=F']),
+    ('political', 'election',           ['SPY', 'EURUSD=X']),
+    ('political', 'coup',               ['GC=F']),
+    ('political', 'leadership-change',  ['GC=F', 'EURUSD=X']),
+    ('political', 'leadership_change',  ['GC=F', 'EURUSD=X']),
+    ('political', 'diplomacy',          ['EURUSD=X']),
+]
+
 # fallback if no rules match
 CATEGORY_DEFAULTS: dict[str, list[str]] = {
     'conflict':  ['GC=F', 'CL=F', '^VIX'],
@@ -210,6 +239,63 @@ def _load_calibrated_affinity() -> dict[tuple[str, str], float]:
     return _calibrated_affinity_cache
 
 
+# Same fail-open idiom as _load_calibrated_affinity above, extended to the two
+# other hand-guessed factors in the weight formula (routing_calibration.py fits
+# all three the same way — one-variable OLS + empirical-Bayes shrinkage — see
+# calibrate_sub_category_affinity/calibrate_country_risk there).
+_calibrated_subcat_cache: dict[str, float] | None = None
+_calibrated_country_risk_cache: dict[str, float] | None = None
+
+
+def clear_calibrated_subcat_cache() -> None:
+    global _calibrated_subcat_cache
+    _calibrated_subcat_cache = None
+
+
+def clear_calibrated_country_risk_cache() -> None:
+    global _calibrated_country_risk_cache
+    _calibrated_country_risk_cache = None
+
+
+def _load_calibrated_weights_file() -> dict:
+    import json
+    import os
+
+    from django.conf import settings
+
+    path = os.path.join(settings.FORECAST_MODEL_DIR, 'routing_weights.json')
+    with open(path, encoding='utf-8') as fh:
+        return json.load(fh)
+
+
+def _load_calibrated_subcat() -> dict[str, float]:
+    global _calibrated_subcat_cache
+    if _calibrated_subcat_cache is not None:
+        return _calibrated_subcat_cache
+    try:
+        data = _load_calibrated_weights_file()
+        _calibrated_subcat_cache = {
+            row['sub_category']: row['affinity'] for row in data.get('sub_category_weights', [])
+        }
+    except Exception:  # noqa: BLE001 — no artifact yet, or unreadable: fall back cleanly
+        _calibrated_subcat_cache = {}
+    return _calibrated_subcat_cache
+
+
+def _load_calibrated_country_risk() -> dict[str, float]:
+    global _calibrated_country_risk_cache
+    if _calibrated_country_risk_cache is not None:
+        return _calibrated_country_risk_cache
+    try:
+        data = _load_calibrated_weights_file()
+        _calibrated_country_risk_cache = {
+            row['country']: row['risk'] for row in data.get('country_risk_weights', [])
+        }
+    except Exception:  # noqa: BLE001 — no artifact yet, or unreadable: fall back cleanly
+        _calibrated_country_risk_cache = {}
+    return _calibrated_country_risk_cache
+
+
 # ── Country risk weight ───────────────────────────────────────────────────────
 # "Important" / systemically-relevant countries amplify market impact.
 #
@@ -240,16 +326,31 @@ COUNTRY_RISK: dict[str, float] = {
 _DEFAULT_COUNTRY_RISK = 0.5
 
 
-def _country_risk(location: str) -> float:
-    """Highest matching country's risk weight, or the default if none matches —
-    see ``_location_matches`` for the word-boundary matching this relies on."""
+def _matched_country_key(location: str) -> str | None:
+    """Which COUNTRY_RISK key ``_country_risk`` would pick for ``location``, or
+    None if only the default applies — used both by ``_country_risk`` (to check
+    the calibrated override for that specific key) and by
+    ``routing_calibration.calibrate_country_risk`` (to group events by the same
+    key the served router actually resolves to, not a re-derived location string)."""
     loc = (location or '').lower()
     tokens = _location_tokens(location)
-    best = _DEFAULT_COUNTRY_RISK
+    best_key, best_risk = None, _DEFAULT_COUNTRY_RISK
     for country, risk in COUNTRY_RISK.items():
-        if _location_matches(country, loc, tokens) and risk > best:
-            best = risk
-    return best
+        if _location_matches(country, loc, tokens) and risk > best_risk:
+            best_key, best_risk = country, risk
+    return best_key
+
+
+def _country_risk(location: str) -> float:
+    """Highest matching country's risk weight, or the default if none matches —
+    see ``_location_matches`` for the word-boundary matching this relies on.
+    Calibrated overrides (see _matched_country_key) win over the hardcoded
+    COUNTRY_RISK constant for that key, same fail-open idiom as symbol_affinity."""
+    key = _matched_country_key(location)
+    if key is None:
+        return _DEFAULT_COUNTRY_RISK
+    calibrated = _load_calibrated_country_risk()
+    return calibrated.get(key, COUNTRY_RISK[key])
 
 
 # Categories that are risk-off by nature. A *positive* sentiment reading on a
@@ -316,13 +417,18 @@ def route_event_to_weighted_symbols(
     outweighs a routine one on the same symbol — a neutral event (intensity None)
     is unchanged.
     """
-    symbols = route_event_to_symbols(category, location, topic_slugs)
+    sub_categories = sub_categories or []
+    symbols = route_event_to_symbols(category, location, topic_slugs, sub_categories)
     if not symbols:
         return []
-
-    sub_categories = sub_categories or []
     # Best sub-category affinity among those present on the event (else neutral 0.6).
-    sub_affinity = max((SUB_CATEGORY_AFFINITY.get(sc, 0.6) for sc in sub_categories), default=0.6)
+    # Calibrated override (see _load_calibrated_subcat) wins over the hardcoded
+    # SUB_CATEGORY_AFFINITY constant for that sub-category, same idiom as symbol_affinity.
+    calibrated_subcat = _load_calibrated_subcat()
+    sub_affinity = max(
+        (calibrated_subcat.get(sc, SUB_CATEGORY_AFFINITY.get(sc, 0.6)) for sc in sub_categories),
+        default=0.6,
+    )
     crisk = _country_risk(location)
     sent = asymmetric_sentiment(_category_adjusted_sentiment(category, sentiment))
     sentiment_sign = 1.0 if sent >= 0 else -1.0
@@ -349,11 +455,20 @@ def route_event_to_symbols(
     category: str,
     location: str,
     topic_slugs: list[str],
+    sub_categories: list[str] | None = None,
 ) -> list[str]:
     """Return a deduplicated list of symbols this event likely affects.
 
     Emitted symbols are intersected with the live forecasting panel
     (``get_panel_symbols()``) so the router never emits a non-panel symbol.
+
+    ``sub_categories`` (optional, backward-compatible — existing callers that
+    don't pass it get the unchanged region/default behavior) checks
+    CATEGORY_SUBCAT_RULES first; a match there SUPPRESSES the generic ``''``-region
+    CATEGORY_REGION_RULES entry for this category (but not specific-region entries,
+    which still apply additively) — see CATEGORY_SUBCAT_RULES' module comment for
+    why: without this, 'economic'/'political' nominate the same fixed symbol set
+    for every event regardless of what it's actually about.
     """
     symbols: list[str] = []
 
@@ -363,10 +478,23 @@ def route_event_to_symbols(
             if keyword in slug_lower:
                 symbols.extend(syms)
 
+    subcat_matched = False
+    for sc in (sub_categories or []):
+        for cat, subcat, syms in CATEGORY_SUBCAT_RULES:
+            if cat == category and subcat == sc:
+                symbols.extend(syms)
+                subcat_matched = True
+
     loc_lower = (location or '').lower()
     loc_tokens = _location_tokens(location)
     for cat, region, syms in CATEGORY_REGION_RULES:
-        if cat == category and (not region or _location_matches(region, loc_lower, loc_tokens)):
+        if cat != category:
+            continue
+        if not region:
+            if subcat_matched:
+                continue  # generic catch-all suppressed — a more specific sub-category rule already fired
+            symbols.extend(syms)
+        elif _location_matches(region, loc_lower, loc_tokens):
             symbols.extend(syms)
 
     if not symbols:

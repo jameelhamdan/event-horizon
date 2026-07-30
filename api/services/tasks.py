@@ -1026,7 +1026,7 @@ def run_forecast_task() -> int:
     from services.market_symbols import get_symbol_meta
     from core import models as core_models
 
-    fm = features.build_feature_matrix(include_events=True)
+    fm = features.build_feature_matrix(include_events=True, min_event_weight=settings.FORECAST_MIN_EVENT_WEIGHT)
     if fm.empty:
         return 0
     symbol_meta = get_symbol_meta()
