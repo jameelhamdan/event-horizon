@@ -60,6 +60,41 @@ def top_events_for_symbol(
     return scored[:top_n]
 
 
+def top_movers_today(as_of: datetime, top_n: int = 5) -> list[dict]:
+    """Across today's already-generated 1-day forecasts, the symbols with the
+    largest predicted move, each carrying the rationale sentence already
+    written for it — no new LLM calls, this only reads what run_forecast_task
+    produced earlier the same day."""
+    from core.models import Forecast
+
+    start = as_of - timedelta(days=1)
+    rows = (
+        Forecast.objects
+        .filter(horizon_days=1, generated_at__gte=start, generated_at__lte=as_of)
+        .order_by('symbol', '-generated_at')
+    )
+
+    latest_by_symbol: dict[str, Forecast] = {}
+    for row in rows:
+        if row.symbol not in latest_by_symbol:
+            latest_by_symbol[row.symbol] = row
+
+    movers = []
+    for symbol, row in latest_by_symbol.items():
+        top_events = top_events_for_symbol(symbol, as_of, top_n=3)
+        rationale = row.rationale or _fallback_sentence(row.direction, top_events)
+        movers.append({
+            'symbol': symbol,
+            'predicted_change_pct': row.predicted_change_pct,
+            'direction': row.direction,
+            'rationale': rationale,
+            'top_events': top_events,
+        })
+
+    movers.sort(key=lambda m: abs(m['predicted_change_pct']), reverse=True)
+    return movers[:top_n]
+
+
 def _fallback_sentence(direction: str, top_events: list[dict]) -> str:
     if not top_events:
         return 'No clearly linked news event in the past week — this forecast is driven by price history alone.'

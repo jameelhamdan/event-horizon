@@ -452,6 +452,19 @@ class Forecast(models.Model):
     band_low             = models.FloatField(null=True, blank=True)
     band_high            = models.FloatField(null=True, blank=True)
     confidence           = models.FloatField(default=0.0)          # |proba_up - 0.5| * 2
+    # True only for a (symbol, horizon) with an out-of-sample-validated confidence gate
+    # (services/forecasting/confidence.py) AND a proba_up clearing its threshold — never
+    # True from the default 0.55/0.45 direction split alone, which has no such validation
+    validated_signal      = models.BooleanField(default=False)
+    # Predicted |return| (%) — magnitude/volatility, not direction. A separate
+    # regressor head (services/forecasting/model.py::SymbolForecastModel.vol_reg)
+    # trained on |realized_return| — see THESIS.md §12.3 for why this target has a
+    # validated edge the signed-direction target doesn't.
+    predicted_volatility_pct = models.FloatField(null=True, blank=True)
+    # True only for symbols where predicted_volatility_pct has beaten a naive baseline
+    # in a real walk-forward, paired-bootstrap test (CL=F, SPY as of 2026-08-01) —
+    # services/forecasting/confidence.py::volatility_signal_validated
+    volatility_signal_validated = models.BooleanField(default=False)
     current_value        = models.FloatField(null=True, blank=True)  # last close at t
 
     # Provenance

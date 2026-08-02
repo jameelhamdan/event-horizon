@@ -13,7 +13,7 @@ Brier than naive) — a sign the shared, fixed hyperparameters (particularly
 overfit. So each symbol now also gets its own tuned hyperparameters, selected
 against its own chronological holdout via a small grid + LightGBM's built-in
 early stopping — not a single fixed config applied everywhere. See
-capstone/presentation/DECISIONS.md §6 for the measured numbers behind both
+capstone/presentation/PRESENTATION.MD §13.5 for the measured numbers behind both
 decisions.
 
   * classifier  → calibrated P(up)        → ``direction``
@@ -110,13 +110,17 @@ class SymbolForecastModel:
         self.horizon = horizon
         self.clf = None
         self.reg = None
+        self.vol_reg = None
         self.columns: list[str] | None = None
         self.resid_std: float | None = None
         self.n_samples: int | None = None
         self.clf_params: dict | None = None
         self.reg_params: dict | None = None
+        self.vol_reg_params: dict | None = None
         self.model_version: str | None = None
         self.trained_at: str | None = None
+        self.n_val: int | None = None
+        self.benchmarks: dict | None = None
 
     # ── persistence ──────────────────────────────────────────────────────
 
@@ -129,10 +133,48 @@ class SymbolForecastModel:
     def _path(cls, symbol: str, horizon: int) -> str:
         return os.path.join(settings.FORECAST_MODEL_DIR, f'model_{cls._safe_symbol(symbol)}_h{horizon}.joblib')
 
+    @classmethod
+    def _metadata_path(cls, symbol: str, horizon: int) -> str:
+        return os.path.join(settings.FORECAST_MODEL_DIR, f'model_{cls._safe_symbol(symbol)}_h{horizon}.meta.json')
+
+    def _write_metadata(self) -> None:
+        """Sidecar JSON next to the .joblib artifact — trained_at/model_version,
+        held-out benchmarks (val_accuracy/val_roc_auc/val_regressor_mae, computed
+        in train() on the same chronological holdout used for hyperparameter
+        tuning), hyperparameters, and library versions. Human-readable without
+        unpickling the model, and the thing to check "when was this last trained
+        and how good was it" without re-running a backtest."""
+        import json
+
+        import lightgbm
+        import sklearn
+
+        metadata = {
+            'symbol': self.symbol,
+            'horizon_days': self.horizon,
+            'trained_at': self.trained_at,
+            'model_version': self.model_version,
+            'n_samples': self.n_samples,
+            'n_val': self.n_val,
+            'columns': self.columns,
+            'clf_params': self.clf_params,
+            'reg_params': self.reg_params,
+            'vol_reg_params': self.vol_reg_params,
+            'resid_std': self.resid_std,
+            'benchmarks': self.benchmarks,
+            'library_versions': {
+                'lightgbm': lightgbm.__version__,
+                'scikit-learn': sklearn.__version__,
+            },
+        }
+        with open(self._metadata_path(self.symbol, self.horizon), 'w', encoding='utf-8') as fh:
+            json.dump(metadata, fh, indent=2, default=str)
+
     def save(self) -> None:
         import joblib
         os.makedirs(settings.FORECAST_MODEL_DIR, exist_ok=True)
         joblib.dump(self, self._path(self.symbol, self.horizon))
+        self._write_metadata()
         type(self)._cache[(self.symbol, self.horizon)] = self
 
     @classmethod
@@ -277,6 +319,19 @@ class SymbolForecastModel:
             logger.warning('%s h%d: regressor tuning failed (%s) — using default params', self.symbol, horizon, exc)
             reg_params = dict(self._DEFAULT_PARAMS)
 
+        # Magnitude/volatility head — predicts |return|, not signed return. Separate
+        # from `reg` above (which predicts signed % change): a 2026-08-01 walk-forward
+        # check found this target has a real, Bonferroni-surviving edge (p=0.001 at the
+        # 5-day horizon) that the signed-direction/return targets never showed — see
+        # THESIS.md §12.3. Tuned identically to `reg` (same _tune_regressor, scored by
+        # validation MAE) but against |y_ret| instead of y_ret.
+        y_vol_tr, y_vol_val = np.abs(y_ret_tr), np.abs(y_ret_val)
+        try:
+            vol_reg_params = self._tune_regressor(X_tr, y_vol_tr, X_val, y_vol_val)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning('%s h%d: volatility-regressor tuning failed (%s) — using default params', self.symbol, horizon, exc)
+            vol_reg_params = dict(self._DEFAULT_PARAMS)
+
         base_clf = LGBMClassifier(verbose=-1, n_jobs=LGBM_N_JOBS, **clf_params)
         clf = base_clf
         try:
@@ -291,20 +346,55 @@ class SymbolForecastModel:
         reg = LGBMRegressor(verbose=-1, n_jobs=LGBM_N_JOBS, **reg_params)
         reg.fit(X, y_ret)
 
+        y_vol = np.abs(y_ret)
+        vol_reg = LGBMRegressor(verbose=-1, n_jobs=LGBM_N_JOBS, **vol_reg_params)
+        vol_reg.fit(X, y_vol)
+
         # resid_std on the same held-out slice, using the tuned reg params, so
         # the confidence band reflects out-of-sample error under this symbol's
         # actual model, not a generic one.
         val_reg = LGBMRegressor(verbose=-1, n_jobs=LGBM_N_JOBS, **reg_params)
         val_reg.fit(X_tr, y_ret_tr)
-        resid_std = float(np.std(y_ret_val - val_reg.predict(X_val)))
+        val_reg_pred = val_reg.predict(X_val)
+        resid_std = float(np.std(y_ret_val - val_reg_pred))
+
+        # Held-out benchmarks for the metadata sidecar (see save()) — a classifier
+        # fit on X_tr only (not the calibrated, full-data `clf` above) scored
+        # against the same holdout tuning already used, so this reflects genuine
+        # out-of-sample performance rather than a train-set score.
+        from sklearn.metrics import accuracy_score, mean_absolute_error, roc_auc_score
+        val_clf = LGBMClassifier(verbose=-1, n_jobs=LGBM_N_JOBS, **clf_params)
+        val_clf.fit(X_tr, y_dir_tr)
+        val_proba = val_clf.predict_proba(X_val)[:, 1]
+
+        # Held-out volatility-head benchmark, same pattern as val_reg above: fit fresh
+        # on X_tr only, score against y_vol_val, and compare to the naive baseline of
+        # "predict the training window's mean |return|" — the equivalent of this
+        # project's naive/persistence arm, but for magnitude instead of direction.
+        val_vol_reg = LGBMRegressor(verbose=-1, n_jobs=LGBM_N_JOBS, **vol_reg_params)
+        val_vol_reg.fit(X_tr, y_vol_tr)
+        val_vol_pred = val_vol_reg.predict(X_val)
+        naive_vol_pred = np.full_like(y_vol_val, float(np.mean(y_vol_tr)))
+
+        benchmarks = {
+            'val_accuracy': float(accuracy_score(y_dir_val, (val_proba > 0.5).astype(int))),
+            'val_roc_auc': float(roc_auc_score(y_dir_val, val_proba)) if len(np.unique(y_dir_val)) > 1 else None,
+            'val_regressor_mae': float(mean_absolute_error(y_ret_val, val_reg_pred)),
+            'val_volatility_mae': float(mean_absolute_error(y_vol_val, val_vol_pred)),
+            'val_volatility_naive_mae': float(mean_absolute_error(y_vol_val, naive_vol_pred)),
+        }
 
         self.clf = clf
         self.reg = reg
+        self.vol_reg = vol_reg
         self.columns = cols
         self.resid_std = resid_std
         self.n_samples = n
+        self.n_val = n_val
         self.clf_params = clf_params
         self.reg_params = reg_params
+        self.vol_reg_params = vol_reg_params
+        self.benchmarks = benchmarks
         self.model_version = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
         self.trained_at = datetime.now(timezone.utc).isoformat()
         self.save()
@@ -321,10 +411,18 @@ class SymbolForecastModel:
         if self.clf is None or self.reg is None or group_df.empty:
             return []
 
+        from .confidence import get_confidence_gate, volatility_signal_validated
+
         X = group_df.reindex(columns=self.columns, fill_value=0.0).astype(float).values
         proba_up = self.clf.predict_proba(X)[:, 1]
         ret = self.reg.predict(X)
+        # getattr, not self.vol_reg: artifacts trained before this attribute existed
+        # were unpickled without it (joblib restores __dict__ directly, doesn't
+        # re-run __init__) — fall back to None instead of an AttributeError.
+        vol_reg = getattr(self, 'vol_reg', None)
+        vol_pred = vol_reg.predict(X) if vol_reg is not None else None
         resid = self.resid_std
+        gate = get_confidence_gate(self.symbol, self.horizon)
 
         out = []
         for i, row in enumerate(group_df[['symbol', 'close', 'date']].itertuples(index=False)):
@@ -333,6 +431,13 @@ class SymbolForecastModel:
             close = float(row.close)
             direction = 'up' if p > 0.55 else 'down' if p < 0.45 else 'neutral'
             predicted_price = close * (1 + r)
+            # validated_signal: True only for a (symbol, horizon) with an out-of-sample-
+            # validated confidence gate (services/forecasting/confidence.py) AND a
+            # prediction that actually clears its threshold — never True from the
+            # default 0.55/0.45 'direction' split alone, which has no such validation.
+            validated_signal = bool(
+                gate and gate['direction'] == 'up' and p >= gate['threshold']
+            )
             out.append({
                 'symbol': row.symbol,
                 'horizon_days': self.horizon,
@@ -343,6 +448,12 @@ class SymbolForecastModel:
                 'band_low': round(close * (1 + r - resid), 4),
                 'band_high': round(close * (1 + r + resid), 4),
                 'confidence': round(abs(p - 0.5) * 2, 4),
+                'validated_signal': validated_signal,
+                'predicted_volatility_pct': round(float(vol_pred[i]) * 100, 4) if vol_pred is not None else None,
+                # True only for symbols where the volatility head has actually beaten
+                # a naive baseline in a real walk-forward, paired-bootstrap test
+                # (CL=F, SPY as of 2026-08-01) — see confidence.py's provenance note.
+                'volatility_signal_validated': volatility_signal_validated(row.symbol),
                 'current_value': round(close, 4),
                 'model_version': self.model_version,
                 'as_of_date': row.date.to_pydatetime(),

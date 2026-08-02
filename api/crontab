@@ -27,6 +27,9 @@
 # ── Health ───────────────────────────────────────────────────────────────
 */30 * * * *   python /app/manage.py run_task pipeline_health_task
 
+# ── Alerts (off by default — see ALERTS_ENABLED) ──────────────────────────
+*/30 * * * *   python /app/manage.py run_task check_move_alerts_task --require-flag ALERTS_ENABLED
+
 # ── Daily LLM cron jobs ──────────────────────────────────────────────────
 0 0 * * *      python /app/manage.py run_task refresh_openrouter_models_task --require-flag OPENROUTER_DYNAMIC_MODELS
 0 4 * * *      python /app/manage.py run_task refresh_topics_task

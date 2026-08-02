@@ -5,7 +5,14 @@ from django_mongodb_backend.managers import MongoManager
 class EmailLog(models.Model):
     TYPE_CONFIRMATION = 'confirmation'
     TYPE_NEWSLETTER = 'newsletter'
-    TYPE_CHOICES = [(TYPE_CONFIRMATION, 'Confirmation'), (TYPE_NEWSLETTER, 'Newsletter')]
+    TYPE_ALERT_CONFIRM = 'alert_confirm'
+    TYPE_MOVE_ALERT = 'move_alert'
+    TYPE_CHOICES = [
+        (TYPE_CONFIRMATION, 'Confirmation'),
+        (TYPE_NEWSLETTER, 'Newsletter'),
+        (TYPE_ALERT_CONFIRM, 'Alert Confirmation'),
+        (TYPE_MOVE_ALERT, 'Move Alert'),
+    ]
 
     STATUS_SENT = 'sent'
     STATUS_FAILED = 'failed'

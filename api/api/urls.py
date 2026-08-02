@@ -14,6 +14,7 @@ from api.views.newsletter import (
 )
 from api.views.forecasts import ForecastLatestView, ForecastAccuracyView
 from api.views.articles import HistoricalArticleListView
+from api.views.alerts import AlertSubscribeView, AlertConfirmView, AlertUnsubscribeView
 
 urlpatterns = [
     # ── Events & sources ──────────────────────────────────────────────────────
@@ -61,4 +62,9 @@ urlpatterns = [
     path('newsletter/confirm/<uuid:token>/', ConfirmView.as_view(), name='newsletter-confirm'),
     path('newsletter/unsubscribe/<uuid:token>/', UnsubscribeView.as_view(), name='newsletter-unsubscribe'),
     path('newsletter/<str:date>/', NewsletterDetailView.as_view(), name='newsletter-detail'),
+
+    # ── Move alerts ───────────────────────────────────────────────────────────
+    path('alerts/subscribe/', AlertSubscribeView.as_view(), name='alerts-subscribe'),
+    path('alerts/confirm/<uuid:token>/', AlertConfirmView.as_view(), name='alerts-confirm'),
+    path('alerts/unsubscribe/<uuid:token>/', AlertUnsubscribeView.as_view(), name='alerts-unsubscribe'),
 ]

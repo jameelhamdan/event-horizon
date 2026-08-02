@@ -4,7 +4,7 @@ instead of applying them uniformly across a panel where they demonstrably help i
 some pairs and hurt in others.
 
 This is the same heterogeneity ``model.py``'s docstring already documents driving
-the switch to per-symbol (not pooled) models — see DECISIONS.md §6: "at the 5-day
+the switch to per-symbol (not pooled) models — see capstone/presentation/PRESENTATION.MD §13.5: "at the 5-day
 horizon SPY and EUR/USD get a real accuracy/ROC-AUC lift from the routed-event
 signal, while Crude Oil is actively hurt by it." The correct per-symbol leak-free
 backtest run this session (``run_backtest(symbols=[symbol], ...)`` per symbol —
@@ -24,11 +24,17 @@ import os
 logger = logging.getLogger(__name__)
 
 _gate_cache: dict[tuple[str, int], bool] | None = None
+_min_weight_cache: dict[tuple[str, int], float] | None = None
 
 
 def clear_gate_cache() -> None:
     global _gate_cache
     _gate_cache = None
+
+
+def clear_min_event_weight_cache() -> None:
+    global _min_weight_cache
+    _min_weight_cache = None
 
 
 def _gate_path() -> str:
@@ -51,6 +57,48 @@ def events_enabled(symbol: str, horizon: int) -> bool:
         except Exception:  # noqa: BLE001 — no artifact yet, or unreadable: fall back cleanly
             _gate_cache = {}
     return _gate_cache.get((symbol, horizon), False)
+
+
+def _min_weight_path() -> str:
+    from django.conf import settings
+
+    return os.path.join(settings.FORECAST_MODEL_DIR, 'min_event_weight_overrides.json')
+
+
+def get_min_event_weight(symbol: str, horizon: int) -> float | None:
+    """Per-pair override of ``settings.FORECAST_MIN_EVENT_WEIGHT``, for pairs where a
+    higher routing-confidence floor was specifically validated (see ``_load_events``'s
+    docstring in ``features.py`` for the underlying grid-test finding). Returns None
+    when no override exists — callers should fall back to the global default, not
+    assume every pair benefits from the same non-default threshold."""
+    global _min_weight_cache
+    if _min_weight_cache is None:
+        try:
+            with open(_min_weight_path(), encoding='utf-8') as fh:
+                data = json.load(fh)
+            _min_weight_cache = {
+                (row['symbol'], row['horizon']): float(row['min_weight']) for row in data.get('overrides', [])
+            }
+        except Exception:  # noqa: BLE001 — no artifact yet, or unreadable: no overrides, not an error
+            _min_weight_cache = {}
+    return _min_weight_cache.get((symbol, horizon))
+
+
+def write_min_event_weight_overrides(rows: list[dict]) -> str:
+    """Persist per-pair min_event_weight overrides to the stable path
+    ``get_min_event_weight`` loads from."""
+    from datetime import datetime, timezone
+
+    from django.conf import settings
+
+    payload = {'generated_at': datetime.now(timezone.utc).isoformat(), 'overrides': rows}
+    path = _min_weight_path()
+    os.makedirs(settings.FORECAST_MODEL_DIR, exist_ok=True)
+    with open(path, 'w', encoding='utf-8') as fh:
+        json.dump(payload, fh, indent=2, default=str)
+    clear_min_event_weight_cache()
+    logger.info('[min-event-weight] %d override(s) written -> %s', len(rows), path)
+    return path
 
 
 def compute_events_gate(symbols: list[str], horizons: list[int], years: float, step_days: int = 21) -> list[dict]:

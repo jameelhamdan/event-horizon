@@ -93,7 +93,7 @@ python manage.py train_and_backtest_forecast
 Trains every panel symbol x horizon (`SymbolForecastModel.train()` — tuned per symbol,
 see `services/forecasting/model.py`), then runs a 2-year walk-forward backtest per
 symbol (`services/forecasting/backtest.py::run_backtest`, whose per-fold classifier
-reuses that same tuning logic — see `capstone/presentation/DECISIONS.md` §6) and
+reuses that same tuning logic — see `capstone/presentation/PRESENTATION.MD` §13.5) and
 prints a combined accuracy/ROC-AUC/Brier table across all three ablation arms (naive /
 price-only / price+events). Both steps are read-only against the database; training
 writes only `api/forecast_models/*.joblib`, the backtest writes only

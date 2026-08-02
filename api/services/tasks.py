@@ -1004,14 +1004,20 @@ def train_forecast_model_task(symbols: list[str] | None = None) -> int:
     """Train a SymbolForecastModel for every (panel symbol, horizon) pair —
     one model per symbol, each with its own tuned hyperparameters (see
     services/forecasting/model.py's module docstring for why). Pass
-    ``symbols`` to retrain only a subset instead of the whole panel."""
+    ``symbols`` to retrain only a subset instead of the whole panel.
+
+    Uses the evidence-gated events arm (``use_gate=True``, ``router='rules'``)
+    rather than applying event features uniformly — see ``gating.py``'s module
+    docstring: events only demonstrably help 1 of 8 panel pairs (GC=F h1), so
+    every other pair is served price-only rather than an unvalidated events lift."""
     from django.conf import settings
     if not settings.FORECAST_ENABLED:
         return 0
     from services.forecasting.routing import get_panel_symbols
     from services.forecasting.training import train_panel
 
-    result = train_panel(symbols or list(get_panel_symbols()), list(settings.FORECAST_HORIZONS_DAYS))
+    result = train_panel(symbols or list(get_panel_symbols()), list(settings.FORECAST_HORIZONS_DAYS),
+                          router='rules', use_gate=True)
     return result['trained']
 
 
@@ -1051,6 +1057,9 @@ def run_forecast_task() -> int:
                 proba_up=p['proba_up'], predicted_change_pct=p['predicted_change_pct'],
                 predicted_price=p['predicted_price'], band_low=p['band_low'],
                 band_high=p['band_high'], confidence=p['confidence'],
+                validated_signal=p['validated_signal'],
+                predicted_volatility_pct=p['predicted_volatility_pct'],
+                volatility_signal_validated=p['volatility_signal_validated'],
                 current_value=p['current_value'], router_source=router,
                 model_version=p['model_version'], rationale=rationale_by_symbol[symbol],
             ))

@@ -14,14 +14,16 @@ interface WhyMovingProps {
   symbol: string
   events: EventSummary[]
   loading: boolean
+  /** Explain relative to this point in time instead of now — e.g. a clicked chart point. */
+  asOf?: number
 }
 
 // Yahoo-style "why is this moving?" explainer for the selected symbol. Net pressure uses the
 // same 3-day exponential decay as the forecasting feature builder (lib/pressure.ts), so the
 // gauge shows exactly the signal the model sees.
-export default function WhyMoving({ symbol, events, loading }: WhyMovingProps) {
+export default function WhyMoving({ symbol, events, loading, asOf }: WhyMovingProps) {
   const { lang, t } = useLanguage()
-  const summary = useMemo(() => pressureSummary(events, symbol), [events, symbol])
+  const summary = useMemo(() => pressureSummary(events, symbol, 3, asOf ?? Date.now()), [events, symbol, asOf])
 
   if (loading) return <p className="py-6 text-center text-xs text-app-text-muted">…</p>
   if (summary.top.length === 0)

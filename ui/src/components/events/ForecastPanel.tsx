@@ -2,13 +2,16 @@
 
 import { useState, useEffect, useCallback } from "react"
 import { fetchForecasts, fetchForecastAccuracy } from "../../api/streams"
+import { fetchEvents } from "../../api/events"
 import { useLanguage } from "../../contexts/LanguageContext"
-import type { Forecast, ForecastAccuracy } from "../../types"
+import type { Forecast, ForecastAccuracy, EventSummary } from "../../types"
 import ForecastChart from "./ForecastChart"
 import { cn } from "@/lib/utils"
 
 const POLL_INTERVAL_MS = 60_000
 const HORIZONS = [1, 5] as const
+// Matches ForecastChart's 180-day PriceBar fetch, so markers cover the whole visible range.
+const EVENTS_WINDOW_DAYS = 180
 
 interface ForecastPanelProps {
   embedded?: boolean
@@ -28,6 +31,7 @@ export default function ForecastPanel({ embedded = false, onCount }: ForecastPan
   const [forecasts, setForecasts] = useState<Forecast[]>([])
   const [accuracy, setAccuracy] = useState<ForecastAccuracy[]>([])
   const [expanded, setExpanded] = useState<string | null>(null)
+  const [expandedEvents, setExpandedEvents] = useState<EventSummary[]>([])
 
   const load = useCallback(async () => {
     try {
@@ -49,6 +53,24 @@ export default function ForecastPanel({ embedded = false, onCount }: ForecastPan
     const id = setInterval(load, POLL_INTERVAL_MS)
     return () => clearInterval(id)
   }, [load])
+
+  // Events are only needed for the expanded row's chart markers/rationale — fetch lazily
+  // on expand rather than for every forecast up front.
+  useEffect(() => {
+    if (!expanded) {
+      setExpandedEvents([])
+      return
+    }
+    let cancelled = false
+    fetchEvents({
+      symbol: expanded,
+      start: new Date(Date.now() - EVENTS_WINDOW_DAYS * 86400_000).toISOString(),
+      limit: 200,
+    })
+      .then((r) => { if (!cancelled) setExpandedEvents(r.results) })
+      .catch(() => { if (!cancelled) setExpandedEvents([]) })
+    return () => { cancelled = true }
+  }, [expanded])
 
   const acc = accuracy.find((a) => a.horizon_days === horizon)
 
@@ -106,7 +128,7 @@ export default function ForecastPanel({ embedded = false, onCount }: ForecastPan
                 </button>
                 {open && (
                   <div className="pb-2">
-                    <ForecastChart symbol={f.symbol} forecast={f} />
+                    <ForecastChart symbol={f.symbol} forecast={f} events={expandedEvents} />
                   </div>
                 )}
               </li>

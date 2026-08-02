@@ -6,6 +6,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 **Event Horizon** (`eventhorizonai.dev`) — a live global-event map that ingests news from RSS sources, runs NLP and LLM analysis on each article, clusters articles into geographic events, streams real-time market/NOTAM/earthquake data, and serves it all via a DRF API to a React + Leaflet SPA.
 
+## Git conventions
+
+Never add a `Co-Authored-By: Claude ...` (or any Claude-model) trailer to commit messages in this repo — enforced by a `commit-msg` hook at `.githooks/commit-msg` (activate locally with `git config core.hooksPath .githooks`), but don't rely on the hook alone: never write the trailer in the first place.
+
 ## Commands
 
 ### Backend (Django — run from `api/`)
@@ -141,7 +145,20 @@ api/                       PYTHONPATH root inside Docker (/app)
     forecasting/           routing.py (deterministic rules-based event→symbol routing),
                            features.py/model.py (as-of feature frame + LightGBM clf+reg),
                            training.py (train a full symbol x horizon panel — shared by the
-                           daily cron task and manage.py train_and_backtest_forecast),
+                           daily cron task and manage.py train_and_backtest_forecast; the
+                           daily cron task trains via use_gate=True, router='rules' — see
+                           gating.py below, so events features are only applied where
+                           evidence-validated, not uniformly across the panel),
+                           gating.py (per-(symbol, horizon) evidence gate — events_enabled()
+                           decides whether a pair trains on event features at all;
+                           get_min_event_weight() supplies a per-pair routing-confidence
+                           floor override on top of the global default, currently just
+                           GC=F 1d; both persisted as JSON artifacts next to the .joblib
+                           models), confidence.py (serve-time confidence gate — separate
+                           from gating.py: decides whether a *given prediction's*
+                           probability is validated-confident enough to flag
+                           validated_signal=True; currently only GC=F 1d is live, see
+                           THESIS.md §12.3 for why GC=F 5d/SPY 5d were retracted),
                            walkforward.py (shared rolling-origin fold splitting used by both
                            backtest.py and evaluate.py), backtest.py (walk-forward, 3 ablation
                            arms), history.py (PriceBar OHLC backfill), evaluate.py (capstone

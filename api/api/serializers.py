@@ -223,7 +223,8 @@ class ForecastSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'symbol', 'stream_key', 'generated_at', 'as_of_date', 'horizon_days',
             'direction', 'proba_up', 'predicted_change_pct', 'predicted_price',
-            'band_low', 'band_high', 'confidence', 'current_value',
+            'band_low', 'band_high', 'confidence', 'validated_signal',
+            'predicted_volatility_pct', 'volatility_signal_validated', 'current_value',
             'router_source', 'model_version', 'rationale',
             'realized_direction', 'realized_change_pct', 'is_correct', 'scored_at',
         ]
@@ -240,6 +241,15 @@ class ForecastAccuracySerializer(serializers.Serializer):
 
 class SubscribeSerializer(serializers.Serializer):
     email = serializers.EmailField(max_length=254)
+
+    def validate_email(self, value):
+        return value.lower().strip()
+
+
+class AlertSubscribeSerializer(serializers.Serializer):
+    email = serializers.EmailField(max_length=254)
+    symbol = serializers.CharField(max_length=32)
+    threshold_pct = serializers.FloatField(min_value=0.5, max_value=20, default=3.0)
 
     def validate_email(self, value):
         return value.lower().strip()

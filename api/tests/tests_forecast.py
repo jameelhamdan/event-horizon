@@ -57,7 +57,7 @@ def _patch_loaders(features, symbols):
     bars = _synthetic_bars(symbols)
     events, ts = _synthetic_events(symbols)
     features._load_bars = lambda syms: {s: bars[s] for s in syms if s in bars}  # noqa: E731
-    features._load_events = lambda start, end, router=None: (events, ts)         # noqa: E731
+    features._load_events = lambda start, end, router=None, min_weight=0.0: (events, ts)  # noqa: E731
     return bars, events
 
 
@@ -105,7 +105,7 @@ def test_asof_no_leakage():
     events.append({'t': future_t, 'w': {'GC=F': 5.0}, 'finbert': 1.0, 'sentiment': 1.0,
                    'category': 'economic', 'topics': {'inflation'}})
     events.sort(key=lambda e: e['t'])
-    F._load_events = lambda start, end, router=None: (events, [e['t'] for e in events])  # noqa: E731
+    F._load_events = lambda start, end, router=None, min_weight=0.0: (events, [e['t'] for e in events])  # noqa: E731
     after = F.build_feature_matrix(as_of_date=as_of, symbols=symbols)
 
     cols = F.feature_columns(base)

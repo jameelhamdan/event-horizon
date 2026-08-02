@@ -60,6 +60,7 @@ INSTALLED_APPS = [
     'accounts',
     'core',
     'newsletter',
+    'alerts',
     'misc',
     'api',
     'services',
@@ -236,6 +237,7 @@ TASK_RUN_RETENTION_DAYS = config('TASK_RUN_RETENTION_DAYS', default=30, cast=int
 
 # ── Feature flags — gates both scheduling (api/crontab) and the task function itself.
 NEWSLETTER_ENABLED = config('NEWSLETTER_ENABLED', default=True, cast=bool)
+ALERTS_ENABLED = config('ALERTS_ENABLED', default=False, cast=bool)
 STREAM_PRICES_ENABLED = config('STREAM_PRICES_ENABLED', default=True, cast=bool)
 # Default False: aviationweather.gov removed NOTAM data entirely (Jul 2026) — every
 # /api/data/notam request 404s. Re-enable once services/streams/notam.py is rewritten
@@ -539,6 +541,7 @@ MIGRATION_MODULES = {
     "accounts": "migrations.accounts",
     "core": "migrations.core",
     "newsletter": "migrations.newsletter",
+    "alerts": "migrations.alerts",
     "misc": "migrations.misc",
 }
 

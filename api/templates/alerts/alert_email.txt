@@ -1,0 +1,9 @@
+{{ app_name }} — {{ symbol }} moved {{ change_pct|floatformat:2 }}%
+
+{{ rationale_text }}
+{% if top_events %}
+Routed news events:
+{% for e in top_events %}- {{ e.title }}{% if e.location_name %} — {{ e.location_name }}{% endif %}
+{% endfor %}{% endif %}
+You're receiving this because you set up a move alert for {{ symbol }} on {{ app_name }}.
+Unsubscribe: {{ unsubscribe_url }}

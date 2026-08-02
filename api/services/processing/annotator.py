@@ -2,11 +2,15 @@
 
 NLPAnnotator turns raw ArticleDocuments into ArticleFeatures, per article:
 
-  category/sub_category  nearest taxonomy prototype by embedding cosine
-                         (shared clustering model); the cosine confidence is
-                         reported on ArticleFeatures.confidence for the
-                         caller to route low-confidence articles to the
-                         refine judge (services.processing.refiner)
+  category               zero-shot NLI entailment, primary
+                         (deberta-v3-base-zeroshot-v2.0, via
+                         services.processing.refiner.classify_zeroshot)
+  sub_category           nearest taxonomy prototype by embedding cosine,
+                         within the chosen category (shared clustering
+                         model); confidence is reported on
+                         ArticleFeatures.confidence for the caller to route
+                         low-confidence articles to the refine judge
+                         (services.processing.refiner)
   country/city           pretrained multilingual NER → gazetteer resolution
                          (services.processing.geocode), country-of-city
                          backfill, regex country-scan fallback

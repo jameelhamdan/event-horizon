@@ -27,7 +27,11 @@ def train_panel(symbols: list[str], horizons: list[int], frame=None, router: str
     helped in only 1 of 8 pairs on the leak-free backtest (GC=F h1), the same
     per-symbol heterogeneity that already motivated per-symbol (not pooled)
     models. Incompatible with a caller-supplied ``frame`` (gating needs both
-    variants) — pass ``frame=None`` when ``use_gate=True``.
+    variants) — pass ``frame=None`` when ``use_gate=True``. Also consults
+    ``gating.get_min_event_weight`` per pair — a pair with a validated
+    non-default routing-confidence floor (currently just GC=F h1, min_weight=0.3,
+    see ``forecast_models/min_event_weight_overrides.json``) gets its own
+    events frame built at that threshold instead of the global default.
 
     A (symbol, horizon) pair with not-enough/imbalanced data raises RuntimeError
     from ``SymbolForecastModel.train`` — logged and skipped rather than aborting
@@ -45,11 +49,23 @@ def train_panel(symbols: list[str], horizons: list[int], frame=None, router: str
     if use_gate:
         if frame is not None:
             raise ValueError('train_panel: use_gate=True requires frame=None (gating needs both variants)')
+        from .gating import get_min_event_weight
+
         end = datetime.now(timezone.utc)
         start = end - timedelta(days=settings.FORECAST_TRAIN_WINDOW_DAYS + 60)
         frame_events = feat.build_training_frame(symbols, start, end, horizons, include_events=True,
                                                  router=router, min_event_weight=min_weight)
         frame_price = feat.build_training_frame(symbols, start, end, horizons, include_events=False)
+
+        override_weights = {
+            get_min_event_weight(symbol, horizon)
+            for symbol in symbols for horizon in horizons
+        } - {None, min_weight}
+        override_frames = {
+            w: feat.build_training_frame(symbols, start, end, horizons, include_events=True,
+                                          router=router, min_event_weight=w)
+            for w in override_weights
+        }
     elif frame is None:
         end = datetime.now(timezone.utc)
         start = end - timedelta(days=settings.FORECAST_TRAIN_WINDOW_DAYS + 60)
@@ -68,7 +84,12 @@ def train_panel(symbols: list[str], horizons: list[int], frame=None, router: str
         for horizon in horizons:
             if use_gate:
                 from .gating import events_enabled
-                chosen = frame_events if events_enabled(symbol, horizon) else frame_price
+
+                if not events_enabled(symbol, horizon):
+                    chosen = frame_price
+                else:
+                    override_w = get_min_event_weight(symbol, horizon)
+                    chosen = override_frames[override_w] if override_w in override_frames else frame_events
             else:
                 chosen = frame
             try:

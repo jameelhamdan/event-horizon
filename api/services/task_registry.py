@@ -39,12 +39,14 @@ def queue_for_task(name: str) -> str:
 
 
 def resolve_task(name: str):
-    """Find a *_task function in services.tasks or newsletter.tasks — the
-    same lookup manage.py run_task and the dashboard's one-click triggers both
-    use, so an unknown/renamed task fails identically everywhere."""
+    """Find a *_task function in services.tasks, newsletter.tasks, or
+    alerts.tasks — the same lookup manage.py run_task and the dashboard's
+    one-click triggers both use, so an unknown/renamed task fails identically
+    everywhere."""
     from newsletter import tasks as newsletter_tasks
+    from alerts import tasks as alerts_tasks
     from services import tasks as service_tasks
-    for module in (service_tasks, newsletter_tasks):
+    for module in (service_tasks, newsletter_tasks, alerts_tasks):
         func = getattr(module, name, None)
         if callable(func):
             return func

@@ -22,6 +22,9 @@ EVENT_WINDOWS = (1, 7)              # days — collapsed from (1, 3, 7): sum/cnt
                                      # distinct signal, diluting split-importance across
                                      # near-duplicate columns on ~400-row-per-symbol datasets
 SENT_WINDOW = 3                    # days for sentiment aggregation
+SENT_LONG_WINDOW = 14               # days — long baseline for a sentiment-momentum feature
+                                     # (short-window mean minus this), a RavenPack-style trend/
+                                     # inflection signal rather than a flat window mean.
 CATEGORIES = ('conflict', 'economic', 'political', 'disaster', 'health')
 # Cross-asset regime/conditioning symbols — NOT panel/forecast targets, just extra
 # as-of price context every symbol's model gets (e.g. SPY's model currently never
@@ -32,6 +35,8 @@ MACRO_SYMBOLS = ('^VIX', 'DX-Y.NYB', '^TNX')
 _MACRO_COL_PREFIX = {'^VIX': 'vix', 'DX-Y.NYB': 'dxy', '^TNX': 'tnx'}
 MIN_HISTORY = 25                   # bars required before a row is usable
 META_COLS = ('symbol', 'date', 'close')
+_EVENT_LOOKBACK_DAYS = max(max(EVENT_WINDOWS), SENT_LONG_WINDOW)  # query/slice padding —
+                                     # must cover the widest window any event feature reads
 
 
 def to_utc_ts(value):
@@ -87,7 +92,7 @@ def _load_events(start, end, router=None, min_weight=0.0):
     events = []
     for e in qs.order_by('latest_article_at').values(
         'latest_article_at', 'affected_indicators', 'avg_finbert_sentiment',
-        'avg_sentiment', 'category', 'topic_slugs',
+        'avg_sentiment', 'avg_intensity', 'category', 'topic_slugs',
     ):
         weights = {}
         for ind in (e['affected_indicators'] or []):
@@ -104,6 +109,7 @@ def _load_events(start, end, router=None, min_weight=0.0):
             'w': weights,
             'finbert': e['avg_finbert_sentiment'],
             'sentiment': e['avg_sentiment'],
+            'intensity': e['avg_intensity'],
             'category': e['category'],
             'topics': set(e['topic_slugs'] or []),
         })
@@ -184,6 +190,8 @@ def _event_features(window_events, symbol, t):
         feat[f'evw_cnt_{w}d'] = 0.0
         feat[f'evw_maxabs_{w}d'] = 0.0
     fb_vals, sent_vals = [], []
+    fb_vals_long, sent_vals_long = [], []
+    intensity_weighted_sent = 0.0
     cat_cnt = {c: 0.0 for c in CATEGORIES}
     total_cnt = {w: 0.0 for w in EVENT_WINDOWS}
 
@@ -209,13 +217,34 @@ def _event_features(window_events, symbol, t):
                     sent_vals.append(e['sentiment'])
                 if e['category'] in cat_cnt:
                     cat_cnt[e['category']] += 1.0
+                if e['finbert'] is not None and e.get('intensity') is not None:
+                    intensity_weighted_sent += e['intensity'] * e['finbert']
+            if age_days <= SENT_LONG_WINDOW:
+                if e['finbert'] is not None:
+                    fb_vals_long.append(e['finbert'])
+                if e['sentiment'] is not None:
+                    sent_vals_long.append(e['sentiment'])
 
     for w in EVENT_WINDOWS:
         feat[f'evw_share_{w}d'] = feat[f'evw_cnt_{w}d'] / total_cnt[w] if total_cnt[w] else 0.0
 
-    feat['news_finbert_mean'] = (sum(fb_vals) / len(fb_vals)) if fb_vals else 0.0
+    fb_mean = (sum(fb_vals) / len(fb_vals)) if fb_vals else 0.0
+    sent_mean = (sum(sent_vals) / len(sent_vals)) if sent_vals else 0.0
+    fb_mean_long = (sum(fb_vals_long) / len(fb_vals_long)) if fb_vals_long else 0.0
+    sent_mean_long = (sum(sent_vals_long) / len(sent_vals_long)) if sent_vals_long else 0.0
+
+    feat['news_finbert_mean'] = fb_mean
     feat['news_finbert_min'] = min(fb_vals) if fb_vals else 0.0
-    feat['news_sentiment_mean'] = (sum(sent_vals) / len(sent_vals)) if sent_vals else 0.0
+    feat['news_sentiment_mean'] = sent_mean
+    # RavenPack-style momentum/inflection signal: short-window mean minus long-window
+    # mean, rather than a flat window mean alone. Falls back to 0 (no momentum reading)
+    # when the long window has no coverage, instead of collapsing to the short mean —
+    # a single fresh event with an empty 14d baseline shouldn't register as a huge swing.
+    feat['news_sent_mom_finbert'] = (fb_mean - fb_mean_long) if fb_vals_long else 0.0
+    feat['news_sent_mom_vader'] = (sent_mean - sent_mean_long) if sent_vals_long else 0.0
+    # Intensity-weighted sentiment sum (not mean) — a few high-intensity events
+    # register more than many low-intensity ones, unlike news_finbert_mean/_min.
+    feat['news_intensity_weighted_sent'] = intensity_weighted_sent
     for c in CATEGORIES:
         feat[f'cat_{c}'] = cat_cnt[c]
     return feat
@@ -227,6 +256,8 @@ def _zero_event_features():
     for w in EVENT_WINDOWS:
         feat[f'evw_sum_{w}d'] = feat[f'evw_cnt_{w}d'] = feat[f'evw_maxabs_{w}d'] = feat[f'evw_share_{w}d'] = 0.0
     feat['news_finbert_mean'] = feat['news_finbert_min'] = feat['news_sentiment_mean'] = 0.0
+    feat['news_sent_mom_finbert'] = feat['news_sent_mom_vader'] = 0.0
+    feat['news_intensity_weighted_sent'] = 0.0
     for c in CATEGORIES:
         feat[f'cat_{c}'] = 0.0
     return feat
@@ -298,7 +329,7 @@ def build_training_frame(symbols=None, start=None, end=None, horizons=(1, 5),
     macro_bars = _load_macro_bars()
 
     # Event window covers the whole frame; pad the load start by the max window.
-    ev_start = start - timedelta(days=max(EVENT_WINDOWS) + 1) if start else None
+    ev_start = start - timedelta(days=_EVENT_LOOKBACK_DAYS + 1) if start else None
     events, ev_ts = ([], [])
     if include_events:
         # Use the union span of all bars if no explicit start/end.
@@ -325,7 +356,7 @@ def build_training_frame(symbols=None, start=None, end=None, horizons=(1, 5),
             row.update(_macro_features(macro_bars, t) if macro_bars else _zero_macro_features())
             row.update(_calendar_features(t))
             if include_events and events:
-                lo_i = bisect.bisect_left(ev_ts, t - timedelta(days=max(EVENT_WINDOWS)))
+                lo_i = bisect.bisect_left(ev_ts, t - timedelta(days=_EVENT_LOOKBACK_DAYS))
                 hi_i = bisect.bisect_right(ev_ts, t)
                 row.update(_event_features(events[lo_i:hi_i], sym, t))
             else:
@@ -357,7 +388,7 @@ def build_feature_matrix(as_of_date=None, symbols=None, include_events=True, rou
     events, ev_ts = ([], [])
     if include_events:
         hi = (as_of_date or max(df.index.max() for df in bars.values()).to_pydatetime())
-        lo = hi - timedelta(days=max(EVENT_WINDOWS) + 1)
+        lo = hi - timedelta(days=_EVENT_LOOKBACK_DAYS + 1)
         events, ev_ts = _load_events(lo, hi, router=router, min_weight=min_event_weight)
 
     rows = []
@@ -374,7 +405,7 @@ def build_feature_matrix(as_of_date=None, symbols=None, include_events=True, rou
         row.update(_macro_features(macro_bars, t) if macro_bars else _zero_macro_features())
         row.update(_calendar_features(t))
         if include_events and events:
-            lo_i = bisect.bisect_left(ev_ts, t - timedelta(days=max(EVENT_WINDOWS)))
+            lo_i = bisect.bisect_left(ev_ts, t - timedelta(days=_EVENT_LOOKBACK_DAYS))
             hi_i = bisect.bisect_right(ev_ts, t)
             row.update(_event_features(events[lo_i:hi_i], sym, t))
         else:

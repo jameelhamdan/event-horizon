@@ -17,10 +17,11 @@ _CATEGORY_HEADINGS = {
     'economic':  'Economic & Financial News',
     'crime':     'Crime & Security',
     'general':   'Other Notable Events',
+    'markets':   "Markets Moved by Today's News",
 }
 
 # Preferred display order
-_CATEGORY_ORDER = ['conflict', 'disaster', 'political', 'protest', 'economic', 'crime', 'general']
+_CATEGORY_ORDER = ['conflict', 'disaster', 'political', 'protest', 'economic', 'crime', 'general', 'markets']
 
 
 def day_bounds(date) -> tuple[datetime, datetime]:
@@ -38,6 +39,27 @@ def build_markdown_body(sections: list[dict]) -> str:
         if heading and summary:
             parts.append(f'## {heading}\n\n{summary}')
     return '\n\n'.join(parts)
+
+
+def build_market_section(target_date) -> dict | None:
+    """Top-movers-of-the-day section built from already-generated forecasts —
+    reuses Forecast.rationale (services/forecasting/rationale.py), no new LLM
+    calls. Returns None if no mover has any routed event to explain."""
+    from datetime import datetime, time as dt_time
+
+    from services.forecasting.rationale import top_movers_today
+
+    as_of = datetime.combine(target_date, dt_time(23, 59, 59), tzinfo=dt_timezone.utc)
+    movers = [m for m in top_movers_today(as_of) if m['top_events']]
+    if not movers:
+        return None
+
+    bullets = '\n'.join(
+        f'- **{m["symbol"]}** {"+" if m["predicted_change_pct"] >= 0 else ""}'
+        f'{m["predicted_change_pct"]:.2f}% — {m["rationale"]}'
+        for m in movers
+    )
+    return {'category': 'markets', 'heading': _CATEGORY_HEADINGS['markets'], 'summary': bullets}
 
 
 def build_fallback_body(events_by_category: dict) -> list[dict]:
@@ -178,6 +200,10 @@ def generate_newsletter(date_str: str | None = None) -> str:
         logger.warning('Newsletter LLM generation failed (%s) — using fallback summary.', exc)
         subject = f'Daily Briefing — {target_date.strftime("%B %d, %Y")}'
         sections = build_fallback_body(events_by_category)
+
+    market_section = build_market_section(target_date)
+    if market_section:
+        sections.append(market_section)
 
     body = build_markdown_body(sections)
 

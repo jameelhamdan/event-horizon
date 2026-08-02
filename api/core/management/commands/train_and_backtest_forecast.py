@@ -3,7 +3,7 @@ Management command: train_and_backtest_forecast
 
 Train every panel symbol's forecast model, then report a per-symbol walk-forward
 backtest accuracy table — the flow used ad hoc throughout the per-symbol-model work
-(see capstone/presentation/DECISIONS.md §6, THESIS.md §12.2), packaged so it doesn't
+(see capstone/presentation/PRESENTATION.MD §13.5, THESIS.md §12.2), packaged so it doesn't
 have to be reassembled by hand each time.
 
 Training writes only to local disk (api/forecast_models/*.joblib); the backtest writes
@@ -65,12 +65,12 @@ class Command(BaseCommand):
             self.stdout.write(f'  ! {symbol} h{horizon}: {reason}')
         self.stdout.write(f"Trained {result['trained']} model(s) (per symbol x horizon).\n")
 
-    def backtest(self, symbols: list[str], years: int, step_days: int) -> list[dict]:
+    def backtest(self, symbols: list[str], horizons: list[int], years: int, step_days: int) -> list[dict]:
         from services.forecasting.backtest import run_backtest
 
         rows = []
         for symbol in symbols:
-            report = run_backtest(symbols=[symbol], years=years, step_days=step_days)
+            report = run_backtest(symbols=[symbol], horizons=horizons, years=years, step_days=step_days)
             if 'error' in report:
                 self.stdout.write(f'  ! {symbol}: {report["error"]}')
                 continue
@@ -112,5 +112,5 @@ class Command(BaseCommand):
             self.train(symbols, horizons)
 
         self.stdout.write(f"Running {options['years']}-year walk-forward backtest per symbol (step={options['step_days']}d) ...\n")
-        rows = self.backtest(symbols, options['years'], options['step_days'])
+        rows = self.backtest(symbols, horizons, options['years'], options['step_days'])
         self.print_table(rows)

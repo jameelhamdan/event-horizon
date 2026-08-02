@@ -81,7 +81,7 @@ def _run_model_arm(frame, horizon, origins, train_window_days):
     This used to fit one fixed-hyperparameter LGBMClassifier per fold
     (num_leaves=31, n_estimators=200 always) — a different, untuned model
     from the one actually served, so this backtest's headline numbers never
-    reflected the per-symbol tuning work (see DECISIONS.md §6). Reusing
+    reflected the per-symbol tuning work (see capstone/presentation/PRESENTATION.MD §13.5). Reusing
     SymbolForecastModel's own tuning classmethod keeps that one config in
     one place instead of duplicating the grid here.
     """

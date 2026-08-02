@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Rejects commits that credit Claude (or any Claude model) as a co-author.
+# Installed via: git config core.hooksPath .githooks
+
+msg_file="$1"
+
+if grep -qiE '^co-authored-by:.*claude' "$msg_file"; then
+    echo "commit-msg hook: remove the 'Co-Authored-By: Claude ...' trailer before committing." >&2
+    exit 1
+fi

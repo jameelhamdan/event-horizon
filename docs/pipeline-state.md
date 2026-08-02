@@ -59,7 +59,8 @@ provider-dependent, and only ever sees `annotate`'s low-confidence output
 | `title, content, source_*, published_on, banner_image_url` | fetch | RSS / feedparser | — |
 | `category, sub_category, geo, intensity` | analyze | `analyzer.py` via `LLM_ROUTES['analyzer_lite']` | **LLM** |
 | `translations.en` (title/abstractive summary) | analyze | same cloud call | **LLM** |
-| `category, sub_category` | annotate | prototype embeddings (`annotator.py` + `taxonomy.py`) | local |
+| `category` | annotate | zero-shot NLI entailment, primary (`deberta-v3-base-zeroshot-v2.0`, via `refiner.classify_zeroshot`) | local |
+| `sub_category` | annotate | prototype-cosine within the chosen category (`annotator.py` + `taxonomy.py`) | local |
 | `location, latitude, longitude` | analyze / annotate | analyze: LLM-named, geocoded via `geocode.py`; annotate: NER (`wikineural`) → gazetteer (`geocode.py`) | analyze: LLM-named / annotate: local |
 | `event_intensity` | annotate | priors + lexical cues (`rate_intensity`) | local |
 | `importance_score, importance_source` | analyze / annotate | intensity→1–10 base + weight/corroboration/floors (`services/scoring/`) — same post-processing either way | local |

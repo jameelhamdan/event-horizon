@@ -41,8 +41,8 @@ export interface PressureSummary {
   top: EventContribution[]
 }
 
-export function pressureSummary(events: EventSummary[], symbol: string, topN = 3): PressureSummary {
-  const contribs = contributions(events, symbol)
+export function pressureSummary(events: EventSummary[], symbol: string, topN = 3, now = Date.now()): PressureSummary {
+  const contribs = contributions(events, symbol, now)
   let net = 0
   let up = 0
   let down = 0
@@ -52,6 +52,13 @@ export function pressureSummary(events: EventSummary[], symbol: string, topN = 3
     else down += 1
   }
   return { net, up, down, top: contribs.slice(0, topN) }
+}
+
+/** Events whose eventTime() falls within ±windowHours of centerMs — used to scope
+ * "explain this move" to the point a user clicked on the chart, not just "now". */
+export function eventsInWindow(events: EventSummary[], centerMs: number, windowHours = 48): EventSummary[] {
+  const windowMs = windowHours * 3600_000
+  return events.filter((e) => Math.abs(eventTime(e) - centerMs) <= windowMs)
 }
 
 export interface DailyPressure {
