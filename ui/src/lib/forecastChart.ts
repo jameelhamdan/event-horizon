@@ -77,3 +77,34 @@ export function appendForecastTail<T extends { t: number; value?: number }>(
   }
   return pts
 }
+
+/** Same anchor idea as `appendForecastTail`, but widens across every horizon the
+ * model actually serves (currently 1d + 5d, `FORECAST_HORIZONS_DAYS`) instead of
+ * jumping straight to one future point — a real, multi-checkpoint cone built only
+ * from genuine model outputs, not an interpolated/invented shape. The anchor point
+ * gets a zero-width band (`[value, value]`) so the shaded area starts as a point
+ * and visibly widens toward each further-out, wider-banded horizon. */
+export function appendForecastCone<T extends { t: number; value?: number }>(
+  points: T[], forecasts: Forecast[] | null | undefined,
+): (T & Partial<ForecastTailPoint>)[] {
+  const pts: (T & Partial<ForecastTailPoint>)[] = [...points]
+  const usable = (forecasts ?? [])
+    .filter((f) => f.predicted_price != null)
+    .sort((a, b) => a.horizon_days - b.horizon_days)
+  if (usable.length === 0 || pts.length === 0) return pts
+
+  const last = pts[pts.length - 1]
+  last.projection = last.value
+  if (last.value != null) last.band = [last.value, last.value]
+
+  for (const f of usable) {
+    const future = new Date(f.as_of_date)
+    future.setDate(future.getDate() + f.horizon_days)
+    pts.push({
+      t: future.getTime(),
+      projection: f.predicted_price,
+      band: f.band_low != null && f.band_high != null ? [f.band_low, f.band_high] : undefined,
+    } as T & Partial<ForecastTailPoint>)
+  }
+  return pts
+}

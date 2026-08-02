@@ -6,7 +6,7 @@ import {
 } from "recharts"
 import { fetchPriceHistory, fetchPriceBars, fetchForecasts } from "../../api/streams"
 import { useLanguage } from "../../contexts/LanguageContext"
-import { buildEventMarkers, appendForecastTail } from "../../lib/forecastChart"
+import { buildEventMarkers, appendForecastCone } from "../../lib/forecastChart"
 import { eventsInWindow } from "../../lib/pressure"
 import EventMarkerShape from "./EventMarkerShape"
 import WhyMoving from "./WhyMoving"
@@ -47,22 +47,27 @@ export default function SymbolDetail({ symbol, streamKey, name, days, events = [
   const [data, setData] = useState<PricePoint[]>([])
   const [resolvedName, setResolvedName] = useState<string | undefined>(name)
   const [loading, setLoading] = useState(true)
-  const [forecast, setForecast] = useState<Forecast | null>(null)
+  const [forecasts, setForecasts] = useState<Forecast[]>([])
   const [spikeAt, setSpikeAt] = useState<number | null>(null)
 
   useEffect(() => { setResolvedName(name) }, [name, symbol])
   useEffect(() => { setSpikeAt(null) }, [symbol])
 
-  // Latest 1-day forecast for the selected symbol — drawn as a forward
-  // projection + confidence band on the same chart as the price history,
-  // so the "why it moved" and "what's next" signals aren't two separate charts.
+  // Every horizon the model serves for this symbol (currently 1d + 5d) — drawn as a
+  // widening forward-projection cone on the same chart as the price history, so the
+  // "why it moved" and "what's next" signals aren't two separate charts.
   useEffect(() => {
     let cancelled = false
-    fetchForecasts({ symbol, horizon: 1 })
-      .then((res) => { if (!cancelled) setForecast(res.results[0] ?? null) })
-      .catch(() => { if (!cancelled) setForecast(null) })
+    fetchForecasts({ symbol })
+      .then((res) => { if (!cancelled) setForecasts(res.results) })
+      .catch(() => { if (!cancelled) setForecasts([]) })
     return () => { cancelled = true }
   }, [symbol])
+  // Nearest-horizon forecast — still what drives the summary line/rationale below the chart.
+  const forecast = useMemo(
+    () => [...forecasts].sort((a, b) => a.horizon_days - b.horizon_days)[0] ?? null,
+    [forecasts],
+  )
 
   useEffect(() => {
     let cancelled = false
@@ -124,13 +129,14 @@ export default function SymbolDetail({ symbol, streamKey, name, days, events = [
   const gradientId = `grad-${symbol.replace(/[^a-zA-Z0-9]/g, "")}`
   const markers = useMemo(() => buildEventMarkers(events, symbol, data, lang), [events, symbol, data, lang])
 
-  // Real price history plus one forward point carrying the forecast's projected
-  // price + confidence band — `value` is left unset on that point so the solid
-  // price line stops at "today" and only the dashed projection continues.
+  // Real price history plus one forward point per served horizon, each carrying its
+  // own projected price + confidence band — `value` is left unset on those points so
+  // the solid price line stops at "today" and only the dashed cone continues, widening
+  // from a point at "now" to a wider band at each further-out horizon.
   const chartData: ChartPoint[] = useMemo(() => {
     const pts: ChartPoint[] = data.map((p) => ({ t: p.t, value: p.value, volume: p.volume }))
-    return appendForecastTail(pts, forecast)
-  }, [data, forecast])
+    return appendForecastCone(pts, forecasts)
+  }, [data, forecasts])
   const projColor = forecast?.direction === "up" ? "#52c8a0"
     : forecast?.direction === "down" ? "#e05252" : "#888899"
 
@@ -215,7 +221,7 @@ export default function SymbolDetail({ symbol, streamKey, name, days, events = [
                   shape={EventMarkerShape} isAnimationActive={false}
                 />
               )}
-              {forecast?.band_low != null && forecast?.band_high != null && (
+              {forecasts.some((f) => f.band_low != null && f.band_high != null) && (
                 <Area
                   yAxisId="price" dataKey="band" stroke="none"
                   fill={projColor} fillOpacity={0.15} isAnimationActive={false}

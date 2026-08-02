@@ -103,10 +103,13 @@ export default function MarketsPage() {
   const [scatterOpen, setScatterOpen] = useState(false);
 
   // Master-detail selection: the watchlist / movers strip drive the central chart.
+  // Defaults to a forecast-panel symbol (Gold), not BTC-USD — crypto is deliberately
+  // excluded from event routing (migration 0030), so "Why is it moving?" and the
+  // other event-driven tabs would always render empty on first load otherwise.
   const [selected, setSelected] = useState<{ symbol: string; streamKey: StreamKey; name?: string }>(
     symbolParam && sk
       ? { symbol: symbolParam, streamKey: sk }
-      : { symbol: "BTC-USD", streamKey: "crypto", name: "Bitcoin" },
+      : { symbol: "GC=F", streamKey: "commodity", name: "Gold" },
   );
 
   // Honour a later ?symbol= cross-link navigation.

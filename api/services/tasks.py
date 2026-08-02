@@ -1023,11 +1023,18 @@ def train_forecast_model_task(symbols: list[str] | None = None) -> int:
 
 @shared_task
 def run_forecast_task() -> int:
-    """Write one Forecast row per (panel symbol, horizon) from the latest models."""
+    """Write one Forecast row per (panel symbol, horizon) from the latest models.
+
+    Per-pair min_event_weight overrides (``gating.get_min_event_weight`` — currently
+    just GC=F 1d, see services/forecasting/training.py) are applied here too, not just
+    at training time: predicting with the global default weight for a pair trained on
+    a stricter, filtered event set would mean the served features don't match the
+    distribution the model was actually fit on for that pair."""
     from django.conf import settings
     if not settings.FORECAST_ENABLED:
         return 0
     from services.forecasting import features, rationale as rationale_svc
+    from services.forecasting.gating import get_min_event_weight
     from services.forecasting.model import SymbolForecastModel
     from services.market_symbols import get_symbol_meta
     from core import models as core_models
@@ -1042,8 +1049,25 @@ def run_forecast_task() -> int:
     # Rationale is per symbol, not per horizon — the driving events don't
     # depend on horizon, so generate it once per symbol and reuse across both.
     rationale_by_symbol: dict[str, str] = {}
+    override_fms = {}
     for h in settings.FORECAST_HORIZONS_DAYS:
-        for p in SymbolForecastModel.predict_batch(fm, h):
+        preds = []
+        for symbol, group in fm.groupby('symbol'):
+            override_w = get_min_event_weight(symbol, h)
+            if override_w is not None:
+                if override_w not in override_fms:
+                    override_fms[override_w] = features.build_feature_matrix(
+                        include_events=True, min_event_weight=override_w,
+                    )
+                fm_override = override_fms[override_w]
+                if not fm_override.empty:
+                    matched = fm_override[fm_override['symbol'] == symbol]
+                    if not matched.empty:
+                        group = matched
+            model = SymbolForecastModel.load(symbol, h)
+            if model is not None:
+                preds.extend(model.predict_rows(group))
+        for p in preds:
             symbol = p['symbol']
             stream_key = symbol_meta.get(symbol, ('', ''))[0]
             if symbol not in rationale_by_symbol:
