@@ -98,6 +98,7 @@ export interface UIStrings {
   forecastAccuracy: string
   forecastNoModel: string
   forecastProjection: string
+  forecastExpectedMove: string
   forecastHistory: string
   // Nav + Markets page
   navMap: string
@@ -359,6 +360,7 @@ export const UI: Record<Language, UIStrings> = {
     forecastAccuracy: "Accuracy",
     forecastNoModel: "No forecasts yet — backfill prices and train the model.",
     forecastProjection: "Projection",
+    forecastExpectedMove: "Expected move",
     forecastHistory: "History",
     navMap: "Map",
     navMarkets: "Markets",
@@ -618,6 +620,7 @@ export const UI: Record<Language, UIStrings> = {
     forecastAccuracy: "الدقة",
     forecastNoModel: "لا توجد توقعات بعد — عبّئ الأسعار ودرّب النموذج.",
     forecastProjection: "الإسقاط",
+    forecastExpectedMove: "الحركة المتوقعة",
     forecastHistory: "السجل",
     navMap: "الخريطة",
     navMarkets: "الأسواق",

@@ -255,14 +255,29 @@ export default function SymbolDetail({ symbol, streamKey, name, days, events = [
         )}
         {forecast && (
           <div className="mt-2 rounded-md border border-app-border bg-app-bg/40 px-2.5 py-2">
-            <p className="text-[0.72rem] font-medium tabular-nums" style={{ color: projColor }}>
-              {forecast.direction === "up" ? "▲" : forecast.direction === "down" ? "▼" : "→"}{" "}
-              {forecast.predicted_change_pct >= 0 ? "+" : ""}
-              {forecast.predicted_change_pct.toFixed(2)}%{" "}
-              <span className="text-app-text-muted">
-                ({t.forecastProbUp} {(forecast.proba_up * 100).toFixed(0)}%, {forecast.horizon_days}d)
-              </span>
-            </p>
+            {forecast.volatility_signal_validated && forecast.predicted_volatility_pct != null ? (
+              <>
+                <p className="text-[0.72rem] font-medium tabular-nums text-app-text-heading">
+                  {t.forecastExpectedMove}: ±{forecast.predicted_volatility_pct.toFixed(2)}%{" "}
+                  <span className="text-app-text-muted">({forecast.horizon_days}d)</span>
+                </p>
+                <p className="mt-0.5 text-[0.66rem] tabular-nums text-app-text-muted">
+                  {forecast.direction === "up" ? "▲" : forecast.direction === "down" ? "▼" : "→"}{" "}
+                  {forecast.predicted_change_pct >= 0 ? "+" : ""}
+                  {forecast.predicted_change_pct.toFixed(2)}% · {t.forecastProbUp}{" "}
+                  {(forecast.proba_up * 100).toFixed(0)}%
+                </p>
+              </>
+            ) : (
+              <p className="text-[0.72rem] font-medium tabular-nums" style={{ color: projColor }}>
+                {forecast.direction === "up" ? "▲" : forecast.direction === "down" ? "▼" : "→"}{" "}
+                {forecast.predicted_change_pct >= 0 ? "+" : ""}
+                {forecast.predicted_change_pct.toFixed(2)}%{" "}
+                <span className="text-app-text-muted">
+                  ({t.forecastProbUp} {(forecast.proba_up * 100).toFixed(0)}%, {forecast.horizon_days}d)
+                </span>
+              </p>
+            )}
             {forecast.rationale && (
               <p className="mt-1 text-[0.72rem] italic leading-snug text-app-text-muted">
                 {forecast.rationale}

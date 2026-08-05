@@ -223,6 +223,10 @@ export interface Forecast {
   band_low: number | null
   band_high: number | null
   confidence: number
+  // Magnitude/volatility head — predicted |return| (%). Only presented as a headline
+  // when volatility_signal_validated is true (walk-forward-validated: CL=F, SPY).
+  predicted_volatility_pct: number | null
+  volatility_signal_validated: boolean
   current_value: number | null
   router_source: string
   model_version: string

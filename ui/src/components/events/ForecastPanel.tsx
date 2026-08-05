@@ -119,11 +119,19 @@ export default function ForecastPanel({ embedded = false, onCount }: ForecastPan
                 >
                   <span className="font-mono text-xs text-app-text-heading">{f.symbol}</span>
                   <span className="flex items-center gap-2 text-xs">
-                    <span style={{ color: DIR_COLOR[f.direction] }}>{DIR_ARROW[f.direction]}</span>
-                    <span className="font-mono" style={{ color: DIR_COLOR[f.direction] }}>
-                      {f.predicted_change_pct >= 0 ? "+" : ""}{f.predicted_change_pct.toFixed(2)}%
-                    </span>
-                    <span className="text-app-text-muted">{(f.proba_up * 100).toFixed(0)}%</span>
+                    {f.volatility_signal_validated && f.predicted_volatility_pct != null ? (
+                      <span className="font-mono text-app-text-heading" title={t.forecastExpectedMove}>
+                        ±{f.predicted_volatility_pct.toFixed(2)}%
+                      </span>
+                    ) : (
+                      <>
+                        <span style={{ color: DIR_COLOR[f.direction] }}>{DIR_ARROW[f.direction]}</span>
+                        <span className="font-mono" style={{ color: DIR_COLOR[f.direction] }}>
+                          {f.predicted_change_pct >= 0 ? "+" : ""}{f.predicted_change_pct.toFixed(2)}%
+                        </span>
+                        <span className="text-app-text-muted">{(f.proba_up * 100).toFixed(0)}%</span>
+                      </>
+                    )}
                   </span>
                 </button>
                 {open && (

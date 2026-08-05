@@ -59,6 +59,10 @@ export default function ForecastChart({ symbol, forecast, height = 220, events =
 
   const projColor = forecast?.direction === "up" ? "#52c8a0"
     : forecast?.direction === "down" ? "#e05252" : "#888899"
+  // Validated-volatility symbols lead with expected magnitude, not direction — draw
+  // the projection band neutral rather than red/green so it reads as a ± range.
+  const showVolatility = !!forecast?.volatility_signal_validated && forecast?.predicted_volatility_pct != null
+  const bandColor = showVolatility ? "#888899" : projColor
 
   return (
     <div className="w-full">
@@ -76,7 +80,7 @@ export default function ForecastChart({ symbol, forecast, height = 220, events =
             labelFormatter={(ms) => fmtDate(Number(ms))}
           />
           {forecast?.band_low != null && (
-            <Area dataKey="band" stroke="none" fill={projColor} fillOpacity={0.12} isAnimationActive={false} />
+            <Area dataKey="band" stroke="none" fill={bandColor} fillOpacity={0.12} isAnimationActive={false} />
           )}
           <Line type="monotone" dataKey="value" stroke="#7c9ef8" dot={false} strokeWidth={1.5} isAnimationActive={false} />
           {markers.length > 0 && (
@@ -89,12 +93,18 @@ export default function ForecastChart({ symbol, forecast, height = 220, events =
         </ComposedChart>
       </ResponsiveContainer>
       {forecast && (
-        <p className="mt-1 text-center text-[0.7rem] text-app-text-muted">
-          {t.forecastProjection}:{" "}
-          {forecast.direction === "up" ? "▲" : forecast.direction === "down" ? "▼" : "→"}{" "}
-          {forecast.predicted_change_pct >= 0 ? "+" : ""}
-          {forecast.predicted_change_pct.toFixed(2)}% · {t.forecastProbUp} {(forecast.proba_up * 100).toFixed(0)}%
-        </p>
+        showVolatility ? (
+          <p className="mt-1 text-center text-[0.7rem] text-app-text-muted">
+            {t.forecastExpectedMove}: ±{forecast.predicted_volatility_pct!.toFixed(2)}% · {forecast.horizon_days}d
+          </p>
+        ) : (
+          <p className="mt-1 text-center text-[0.7rem] text-app-text-muted">
+            {t.forecastProjection}:{" "}
+            {forecast.direction === "up" ? "▲" : forecast.direction === "down" ? "▼" : "→"}{" "}
+            {forecast.predicted_change_pct >= 0 ? "+" : ""}
+            {forecast.predicted_change_pct.toFixed(2)}% · {t.forecastProbUp} {(forecast.proba_up * 100).toFixed(0)}%
+          </p>
+        )
       )}
       {forecast?.rationale && (
         <p className="mt-1 px-1 text-[0.72rem] italic leading-snug text-app-text-muted">
