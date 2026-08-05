@@ -133,21 +133,22 @@ export function categoryShapeSvg(
 }
 
 /**
- * Near-monochrome by design: the shape glyph carries category identity, not
- * hue. The residual hue shift is deliberate and tiny (chroma ~0.015, dE ~2-3) —
- * enough to keep a dense marker cluster and the 10px legend glyphs parseable,
- * not enough to read as colour. All are >=5:1 on white so badge labels pass AA.
+ * The original hue identities, re-tuned for a light ground. The dark theme's
+ * values are too light to reuse here — #e0c852 is 1.9:1 on white and #52c8a0
+ * is 2.1:1, so a badge label in them would be unreadable. These sit at
+ * ~4.6-5.2:1: still clearly six different colours, dark enough to set text in.
+ * Shape (see CATEGORY_SHAPE) remains a redundant second channel.
  */
 export const CATEGORY_COLOR: Record<Category, string> = {
-  conflict: "#6d666a",
-  disaster: "#6d6a5f",
-  economic: "#5f6b68",
-  political: "#64697a",
-  health: "#5f6d74",
-  general: "#6a6a6e",
+  conflict: "#c2423c",
+  disaster: "#946618",
+  economic: "#2b7c60",
+  political: "#466cbc",
+  health: "#28778d",
+  general: "#6b6e73",
   // legacy
-  protest: "#6f6a63",
-  crime: "#6d6572",
+  protest: "#a85920",
+  crime: "#9c4a9c",
 }
 
 export function categoryColor(cat: string): string {
@@ -163,10 +164,9 @@ export function categoryIcon(
 }
 
 /**
- * Sequential, not diverging. The old green->yellow->red ramp implied "low
- * intensity = good", which the data doesn't support; one ramp reads as "more
- * of one thing". Every stop is AA on white, so the same value serves both the
- * bar fill and the label text.
+ * Green through amber to red, but monotonic in darkness as well as hue, so it
+ * still reads as one rising quantity rather than four unrelated states. Every
+ * stop is AA on white, so the same value serves the bar fill and the label.
  */
 export function intensityColor(v: number): string {
   if (v > 0.7) return SEV_4

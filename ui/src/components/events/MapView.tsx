@@ -23,17 +23,15 @@ import {
   MARKER_BOX_SHADOW,
   MARKER_PLATE,
   MARKER_RING_SELECTED,
-  TEXT_SECONDARY,
 } from "@/lib/theme"
 
-// Four infrastructure types that already carry glyph identity (see
-// POINT_TYPE_SYMBOL) plus a text label in the popup — colour was a third
-// redundant channel and the loudest palette on the map. Collapsed to neutral.
+// Re-tuned for a light basemap — the old Material palette (#4fc3f7 etc.) was
+// mixed for a dark ground and sits at 1.5-2:1 on Positron's white.
 const POINT_TYPE_COLOR: Record<StaticPointType, string> = {
-  exchange: TEXT_SECONDARY,
-  commodity_exchange: TEXT_SECONDARY,
-  port: TEXT_SECONDARY,
-  central_bank: TEXT_SECONDARY,
+  exchange: "#28778d",
+  commodity_exchange: "#a85920",
+  port: "#2b7c60",
+  central_bank: "#7a5aa8",
 }
 const POINT_TYPE_SYMBOL: Record<StaticPointType, string> = {
   exchange: "◈",
@@ -73,11 +71,13 @@ function StaticPointCard({ point }: { point: StaticPoint }) {
   const m = point.metadata
   return (
     <div
-      className="border-l-[3px] border-l-app-border bg-app-card px-[0.8rem] py-[0.65rem]"
+      className="border-l-[3px] bg-app-card px-[0.8rem] py-[0.65rem]"
+      style={{ borderLeftColor: color }}
     >
       <div className="mb-[0.32rem] flex items-center justify-between">
         <span
-          className="rounded-[3px] border border-app-border bg-app-surface px-[6px] py-[1px] text-[0.65rem] font-semibold text-app-text-secondary"
+          className="rounded-[3px] border px-[6px] py-[1px] text-[0.65rem] font-semibold"
+          style={{ color, borderColor: `color-mix(in srgb, ${color} 38%, white)`, background: `color-mix(in srgb, ${color} 9%, white)` }}
         >
           {symbol} {label}
         </span>
@@ -93,7 +93,8 @@ function StaticPointCard({ point }: { point: StaticPoint }) {
           {point.country}
         </span>
         <span
-          className="rounded-[3px] border border-app-border bg-app-surface px-[5px] py-[1px] text-[0.63rem] text-app-text-secondary"
+          className="rounded-[3px] border px-[5px] py-[1px] text-[0.63rem]"
+          style={{ color, borderColor: `color-mix(in srgb, ${color} 32%, white)`, background: `color-mix(in srgb, ${color} 8%, white)` }}
         >
           {point.code}
         </span>
@@ -382,7 +383,7 @@ function ClusteredMarkers({
                   className="w-[264px] bg-app-card"
                   style={{ fontFamily: "inherit" }}
                 >
-                  <div className="border-l-[3px] border-l-app-border px-[0.8rem] py-[0.65rem]">
+                  <div className="border-l-[3px] px-[0.8rem] py-[0.65rem]" style={{ borderLeftColor: color }}>
                     <div className="mb-[0.32rem] flex items-center justify-between">
                       <CategoryBadge category={ev.category} compact />
                       <span className="text-[0.7rem] text-app-text-muted">
@@ -433,16 +434,16 @@ function ClusteredMarkers({
                   · {t.eventCount(cluster.events.length)}
                 </div>
                 {cluster.events.map((ev) => {
+                  const color = categoryColor(ev.category)
                   return (
                     <div
                       key={ev.id}
                       onClick={() => onSelectEvent(ev.id)}
                       className={cn(
                         "cursor-pointer border-b border-l-[3px] border-app-border px-[0.8rem] py-[0.55rem]",
-                        selectedId === ev.id
-                          ? "border-l-app-accent bg-app-card-selected"
-                          : "border-l-transparent bg-transparent"
+                        selectedId === ev.id ? "bg-app-card-selected" : "bg-transparent"
                       )}
+                      style={{ borderLeftColor: color }}
                     >
                       <div className="mb-[0.2rem] flex items-center justify-between">
                         <CategoryBadge category={ev.category} compact />

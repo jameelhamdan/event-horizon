@@ -25,33 +25,33 @@ export const TEXT_BODY = "#262a31"
 export const TEXT_SECONDARY = "#5a6371"
 export const TEXT_MUTED = "#6b7280"
 
-/* ── The one accent ── */
-export const ACCENT = "#3f62a8"
-export const ACCENT_SOFT = "#eaeef7"
-export const ACCENT_BORDER = "#c3d0e8"
+/* ── Accents ── */
+export const ACCENT = "#466cbc"
+export const ACCENT_SOFT = "#ecf0fa"
+export const ACCENT_BORDER = "#c2d0ec"
 
 /* ── Market direction — hue is the datum here ── */
-export const UP = "#1f7357"
-export const UP_SOFT = "#e8f2ed"
-export const UP_BORDER = "#b8d6c8"
-export const DOWN = "#a83a37"
-export const DOWN_SOFT = "#f8ebea"
-export const DOWN_BORDER = "#e3c2c0"
+export const UP = "#2b7c60"
+export const UP_SOFT = "#e6f3ee"
+export const UP_BORDER = "#b2d8c8"
+export const DOWN = "#c2423c"
+export const DOWN_SOFT = "#fbecea"
+export const DOWN_BORDER = "#eec4c1"
 export const FLAT = TEXT_MUTED
 
-/* ── Severity — one sequential ramp, all AA on white ── */
-export const SEV_1 = "#6b7280"
-export const SEV_2 = "#8a6a20"
-export const SEV_3 = "#9a4f26"
-export const SEV_4 = "#99332f"
+/* ── Severity — green through amber to red, monotonic in darkness too ── */
+export const SEV_1 = "#2b7c60"
+export const SEV_2 = "#946618"
+export const SEV_3 = "#ab5825"
+export const SEV_4 = "#c2423c"
 
 /* ── Markers (see MapView + category.tsx) ── */
 export const MARKER_HALO = "rgba(255, 255, 255, 0.90)"
 export const MARKER_PLATE = "rgba(255, 255, 255, 0.93)"
 export const MARKER_SHADOW = "0 1px 2px rgba(28, 31, 36, 0.26)"
 export const MARKER_SHADOW_SELECTED = "0 1px 3px rgba(28, 31, 36, 0.30)"
-export const MARKER_GLOW_SELECTED = "0 0 5px rgba(63, 98, 168, 0.45)"
-export const MARKER_RING_SELECTED = "rgba(63, 98, 168, 0.28)"
+export const MARKER_GLOW_SELECTED = "0 0 5px rgba(70, 108, 188, 0.45)"
+export const MARKER_RING_SELECTED = "rgba(70, 108, 188, 0.28)"
 export const MARKER_BOX_SHADOW = "0 1px 3px rgba(28, 31, 36, 0.22)"
 
 /* ── Chart chrome — shared by the 7 Recharts surfaces ── */
@@ -60,7 +60,7 @@ export const CHART_AXIS = "#d8d5ce"
 export const CHART_TICK = "#6b7280"
 export const CHART_REF = "#c9c5bd"
 export const CHART_VOLUME = "#e9e6e0"
-export const CHART_FIT = "#8a6a20"
+export const CHART_FIT = "#946618"
 export const CHART_SERIES = ACCENT
 export const CHART_TOOLTIP_BORDER = "#dcd9d2"
 export const CHART_TOOLTIP_SHADOW = "0 6px 20px rgba(30, 33, 38, 0.10)"
@@ -85,15 +85,15 @@ export const TOOLTIP_PROPS = {
 } as const
 
 /**
- * IndicatorsLineChart is the one legitimate exception to the near-monochrome
- * rule — 6 overlaid series can't be told apart by shape. Low-chroma set, and
- * the chart pairs it with dash patterns as a redundant channel.
+ * Six overlaid series can't be told apart by shape, so the chart pairs these
+ * with dash patterns as a redundant channel for anyone who can't separate the
+ * hues.
  */
 export const SERIES = {
-  spy: "#3f62a8",
-  gold: "#8a6a20",
-  oil: "#9a4f26",
-  usd: "#2f7160",
-  btc: "#6b5b8f",
-  vix: "#a03c3c",
+  spy: "#466cbc",
+  gold: "#946618",
+  oil: "#ab5825",
+  usd: "#2b7c60",
+  btc: "#7a5aa8",
+  vix: "#c2423c",
 } as const

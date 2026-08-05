@@ -6,10 +6,13 @@ import { fetchEarthquakes } from "../../api/streams";
 import type { EarthquakeRecord } from "../../types";
 import { useLanguage } from "../../contexts/LanguageContext";
 import { timeAgo } from "../events/EventUI";
-import { SEV_1, SEV_2, SEV_3, SEV_4, TEXT_MUTED } from "@/lib/theme"
+import { SEV_1, SEV_2, SEV_3, SEV_4 } from "@/lib/theme"
 
-// USGS alert levels map onto the shared severity ramp rather than carrying their
-// own green/yellow/orange/red palette.
+// No USGS alert level assigned — matches the earthquakes overlay toggle.
+const UNALERTED = "#7a5aa8"
+
+// USGS alert levels share the app-wide severity ramp rather than keeping a
+// second green/yellow/orange/red palette of their own.
 const ALERT_COLORS: Record<string, string> = {
   red: SEV_4,
   orange: SEV_3,
@@ -19,7 +22,7 @@ const ALERT_COLORS: Record<string, string> = {
 
 function quakeColor(alert: string, tsunami: boolean): string {
   if (tsunami) return SEV_4;
-  return ALERT_COLORS[alert.toLowerCase()] ?? TEXT_MUTED;
+  return ALERT_COLORS[alert.toLowerCase()] ?? UNALERTED;
 }
 
 function quakeRadius(magnitude: number): number {

@@ -49,29 +49,40 @@
   --app-text-ghost: var(--app-text-muted);
   --app-text-dim: var(--app-text-muted);
 
-  /* ── The one accent ── */
-  --app-accent: #3f62a8;
-  --app-accent-hover: #2f4d8a;
-  --app-accent-soft: #eaeef7;
-  --app-accent-border: #c3d0e8;
-  --app-accent-ring: rgba(63, 98, 168, 0.3);
+  /* ── Accents ──────────────────────────────────────────────────────
+     The same hue families as the original dark theme, re-tuned for a light
+     ground. The dark values can't be reused directly: #e0c852 lands at 1.9:1
+     on white and #52c8a0 at 2.1:1, so they'd read as washed-out pastels.
+     These sit at ~4.6-5.2:1 — saturated enough to be colourful, dark enough
+     that a label in them is legible. */
+  --app-accent: #466cbc;
+  --app-accent-hover: #3a5a9e;
+  --app-accent-soft: #ecf0fa;
+  --app-accent-border: #c2d0ec;
+  --app-accent-ring: rgba(70, 108, 188, 0.3);
   --app-accent-blue: var(--app-accent);
+  --app-accent-red: #c2423c;
+  --app-accent-green: #2b7c60;
+  --app-accent-orange: #ab5825;
+  --app-accent-purple: #7a5aa8;
+  --app-accent-cyan: #28778d;
 
-  /* ── Market direction — hue is the datum here ── */
-  --app-up: #1f7357;
-  --app-up-soft: #e8f2ed;
-  --app-up-border: #b8d6c8;
-  --app-down: #a83a37;
-  --app-down-soft: #f8ebea;
-  --app-down-border: #e3c2c0;
+  /* ── Market direction ── */
+  --app-up: #2b7c60;
+  --app-up-soft: #e6f3ee;
+  --app-up-border: #b2d8c8;
+  --app-down: #c2423c;
+  --app-down-soft: #fbecea;
+  --app-down-border: #eec4c1;
   --app-flat: var(--app-text-muted);
-  --app-flash-up: #eaf4ef;
+  --app-flash-up: #e6f3ee;
 
-  /* ── Severity — one sequential ramp, all AA on white ── */
-  --app-sev-1: #6b7280;
-  --app-sev-2: #8a6a20;
-  --app-sev-3: #9a4f26;
-  --app-sev-4: #99332f;
+  /* ── Severity — green through amber to red, monotonic in both hue and
+     darkness so it still reads as one rising quantity. ── */
+  --app-sev-1: #2b7c60;
+  --app-sev-2: #946618;
+  --app-sev-3: #ab5825;
+  --app-sev-4: #c2423c;
 
   /* ── Chart chrome ── */
   --app-chart-grid: #ece9e4;
@@ -79,7 +90,7 @@
   --app-chart-tick: #6b7280;
   --app-chart-ref: #c9c5bd;
   --app-chart-volume: #e9e6e0;
-  --app-chart-fit: #8a6a20;
+  --app-chart-fit: #946618;
   --app-chart-tooltip-bg: #ffffff;
   --app-chart-tooltip-border: #dcd9d2;
   --app-chart-tooltip-label: #6b7280;
@@ -159,6 +170,11 @@
   --color-app-accent-soft: var(--app-accent-soft);
   --color-app-accent-border: var(--app-accent-border);
   --color-app-accent-blue: var(--app-accent-blue);
+  --color-app-accent-red: var(--app-accent-red);
+  --color-app-accent-green: var(--app-accent-green);
+  --color-app-accent-orange: var(--app-accent-orange);
+  --color-app-accent-purple: var(--app-accent-purple);
+  --color-app-accent-cyan: var(--app-accent-cyan);
   --color-app-up: var(--app-up);
   --color-app-up-soft: var(--app-up-soft);
   --color-app-up-border: var(--app-up-border);
@@ -264,17 +280,17 @@ button {
   border: 1px solid;
   letter-spacing: 0.01em;
 }
-/* Category identity is carried by the shape glyph, not by a tinted field —
-   tabs and badges stay neutral so the feed reads as ink on paper. */
+/* Tint percentages are tuned for a light ground: the dark theme's 13%/33%
+   glowed against #0f0f13 but is imperceptible against #f6f5f2. */
 .cat-tab-active {
   font-weight: 600;
-  color: var(--app-accent);
-  background: var(--app-accent-soft);
-  border-color: var(--app-accent-border);
+  color: var(--cat-color);
+  background: color-mix(in srgb, var(--cat-color) 11%, white);
+  border-color: color-mix(in srgb, var(--cat-color) 42%, white);
 }
 .cat-tab-inactive {
   font-weight: 400;
-  color: var(--app-text-muted);
+  color: var(--app-text-secondary);
   background: transparent;
   border-color: var(--app-border);
 }
@@ -285,8 +301,8 @@ button {
   align-items: center;
   gap: 4px;
   border-radius: 999px;
-  border: 1px solid var(--app-border);
-  background: transparent;
+  border: 1px solid color-mix(in srgb, var(--cat-color) 38%, white);
+  background: color-mix(in srgb, var(--cat-color) 9%, white);
 }
 .cat-badge-normal {
   padding: 0.14rem 0.5rem;
@@ -302,29 +318,28 @@ button {
   font-weight: 600;
   letter-spacing: 0.03em;
   text-transform: uppercase;
-  color: var(--app-text-secondary);
+  color: var(--cat-color);
 }
 
-/* Category legend (about page) — the one place the colour mapping IS the
-   content, so the dot keeps --cat-color. */
+/* Category legend (about page) */
 .cat-legend-dot {
   background-color: var(--cat-color);
 }
 .cat-legend-label {
-  color: var(--app-text-secondary);
+  color: var(--cat-color);
 }
 
-/* Event card — the 3px gutter is kept so nothing reflows on select; only the
-   selected card fills it, which is the anchor selection previously lacked. */
+/* Event card — the category rail returns; selection is carried by the
+   background fill plus a wider rail, so the two don't compete. */
 .event-card {
   padding: 0.75rem 1rem;
   border-bottom: 1px solid var(--app-border);
-  border-left: 3px solid transparent;
+  border-left: 3px solid var(--cat-color, var(--app-border-subtle));
   cursor: pointer;
   transition: background 0.15s;
 }
 .event-card-selected {
-  border-left-color: var(--app-accent);
+  box-shadow: inset 2px 0 0 var(--cat-color, var(--app-accent));
 }
 
 /* Sub-category tag */

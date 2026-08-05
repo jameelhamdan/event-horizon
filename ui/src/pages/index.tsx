@@ -14,7 +14,7 @@ import TopicHistory from "../components/topics/TopicHistory";
 import type { EventSummary, EventFilters, Topic } from "../types";
 import { cn } from "@/lib/utils";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
-import { ACCENT, SEV_3, TEXT_SECONDARY } from "@/lib/theme"
+import { ACCENT } from "@/lib/theme"
 
 const MapView = lazy(() => import("../components/events/MapView"));
 const POLL_INTERVAL_MS = 60_000;
@@ -38,8 +38,8 @@ const QUICK_FILTERS = [
 ] as const;
 
 const OVERLAY_CONTROLS = [
-  { key: "earthquakes", color: SEV_3 },
-  { key: "staticPoints", color: TEXT_SECONDARY },
+  { key: "earthquakes", color: "#7a5aa8" },
+  { key: "staticPoints", color: "#28778d" },
 ] as const;
 
 type QuickFilter = (typeof QUICK_FILTERS)[number]["value"] | "";
@@ -180,7 +180,7 @@ export default function IndexPage() {
               title={sidebarOpen ? t.hideSidebar : t.showSidebar}
               className={cn(
                 "flex h-[1.6rem] w-[1.6rem] shrink-0 cursor-pointer items-center justify-center rounded border-none bg-transparent p-[0.2rem] text-[1.2rem] transition-colors duration-[120ms]",
-                sidebarOpen ? "text-app-accent-blue" : "text-app-text-muted",
+                sidebarOpen ? "text-app-accent" : "text-app-text-muted",
               )}
             >
               {sidebarOpen ? "✕" : "☰"}
