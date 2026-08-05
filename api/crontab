@@ -20,7 +20,6 @@
 
 # ── Streams (light queue) ────────────────────────────────────────────────
 */5  * * * *   python /app/manage.py run_task run_stream_task name=prices      --require-flag STREAM_PRICES_ENABLED
-*/15 * * * *   python /app/manage.py run_task run_stream_task name=notam      --require-flag STREAM_NOTAM_ENABLED
 */5  * * * *   python /app/manage.py run_task run_stream_task name=earthquakes --require-flag STREAM_EARTHQUAKE_ENABLED
 */15 * * * *   python /app/manage.py run_task run_stream_task name=forex       --require-flag STREAM_FOREX_ENABLED
 

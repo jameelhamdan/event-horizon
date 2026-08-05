@@ -49,7 +49,7 @@ dependencies = [
     "boto3>=1.37.0",
     "markdown>=3.8.1",
 
-    # Stream data fetching (prices, forex, NOTAM, earthquakes)
+    # Stream data fetching (prices, forex, earthquakes)
     "yfinance>=1.2.0",
 
     # Forecasting — gradient-boosted directional + magnitude models, calibration, persistence

@@ -2,7 +2,6 @@ import type {
   PricesLatestResponse,
   PriceHistoryResponse,
   PriceBarsResponse,
-  NotamZonesResponse,
   EarthquakesResponse,
   StaticPointsResponse,
   SymbolsResponse,
@@ -37,15 +36,6 @@ export async function fetchPriceHistory(
   }
   if (opts.limit) params.set("limit", String(opts.limit))
   const res = await fetch(`${BASE_URL}/prices/${encodeURIComponent(symbol)}/?${params}`)
-  if (!res.ok) throw new Error(`API error ${res.status}`)
-  return res.json()
-}
-
-export async function fetchNotamZones(
-  active = true
-): Promise<NotamZonesResponse> {
-  const params = new URLSearchParams({ active: active ? "true" : "all" })
-  const res = await fetch(`${BASE_URL}/notams/?${params}`)
   if (!res.ok) throw new Error(`API error ${res.status}`)
   return res.json()
 }

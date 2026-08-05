@@ -3,7 +3,7 @@ from services.streams import STREAM_CLASSES
 
 
 class Command(BaseTaskCommand):
-    help = 'Fetch a named data stream (prices, notam, earthquakes, forex)'
+    help = 'Fetch a named data stream (prices, earthquakes, forex)'
 
     def add_arguments(self, parser):
         parser.add_argument(

@@ -125,26 +125,6 @@ export interface GeoJSONFeature {
   properties: Record<string, unknown>
 }
 
-export interface NotamZone {
-  id: string
-  notam_id: string
-  notam_type: string
-  geometry: GeoJSONFeature
-  is_active: boolean
-  effective_from: string
-  effective_to: string | null
-  altitude_min_ft: number | null
-  altitude_max_ft: number | null
-  location_name: string
-  country_code: string
-  updated_at: string
-}
-
-export interface NotamZonesResponse {
-  results: NotamZone[]
-  count: number
-}
-
 export interface EarthquakeRecord {
   id: string
   usgs_id: string
@@ -314,7 +294,6 @@ export type SSEEvent =
       change_pct: number | null
       occurred_at: string
     }
-  | { type: "notam_update"; active_count: number; new_count: number }
   | { type: "earthquake_update"; new_count: number; max_magnitude: number }
   | { type: string; [key: string]: unknown }
 

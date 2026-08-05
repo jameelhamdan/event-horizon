@@ -2,7 +2,6 @@ from django.urls import path
 from api.views.events import (
     EventListView, EventDetailView, SourceListView,
     PriceLatestView, PriceHistoryView, PriceBarsView,
-    NotamZoneListView, NotamHistoryView,
     EarthquakeListView, StaticPointListView,
     TopicListView, TopicDetailView, TopicEventsView,
     SymbolListView,
@@ -26,10 +25,6 @@ urlpatterns = [
     path('prices/latest/', PriceLatestView.as_view(), name='price-latest'),
     path('prices/<str:symbol>/bars/', PriceBarsView.as_view(), name='price-bars'),
     path('prices/<str:symbol>/', PriceHistoryView.as_view(), name='price-history'),
-
-    # ── NOTAMs ────────────────────────────────────────────────────────────────
-    path('notams/', NotamZoneListView.as_view(), name='notam-zones'),
-    path('notams/history/', NotamHistoryView.as_view(), name='notam-history'),
 
     # ── Earthquakes ───────────────────────────────────────────────────────────
     path('earthquakes/', EarthquakeListView.as_view(), name='earthquake-list'),

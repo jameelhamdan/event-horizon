@@ -1,4 +1,4 @@
-"""API views — events, sources, prices, NOTAMs, earthquakes, static points, SSE."""
+"""API views — events, sources, prices, earthquakes, static points, SSE."""
 import asyncio
 import hashlib
 import json
@@ -17,7 +17,7 @@ from rest_framework.views import APIView
 from core import models as core_models
 from api.serializers import (
     ArticleSerializer, EventSerializer, SourceSerializer,
-    PriceTickSerializer, PriceBarSerializer, NotamZoneSerializer, NotamRecordSerializer,
+    PriceTickSerializer, PriceBarSerializer,
     EarthquakeRecordSerializer, StaticPointSerializer,
     TopicSerializer, MarketSymbolSerializer,
 )
@@ -241,43 +241,6 @@ class PriceBarsView(APIView):
         return Response(_envelope(serializer.data, symbol=symbol, interval=interval))
 
 
-class NotamZoneListView(APIView):
-    """GET /api/notams/ — query params: active (true/false/all), country_code, notam_type"""
-
-    def get(self, request):
-        qs = core_models.NotamZone.objects.all()
-        if (active := _parse_bool_param(request.query_params.get('active'))) is not None:
-            qs = qs.filter(is_active=active)
-
-        if country_code := request.query_params.get('country_code'):
-            qs = qs.filter(country_code__iexact=country_code)
-        if notam_type := request.query_params.get('notam_type'):
-            qs = qs.filter(notam_type__iexact=notam_type)
-
-        serializer = NotamZoneSerializer(qs[:1000], many=True)
-        return Response(_envelope(serializer.data))
-
-
-class NotamHistoryView(APIView):
-    """GET /api/notams/history/ — query params: from, to, country_code, status, limit"""
-
-    def get(self, request):
-        qs = core_models.NotamRecord.objects.all()
-
-        if country_code := request.query_params.get('country_code'):
-            qs = qs.filter(country_code__iexact=country_code)
-        if notam_status := request.query_params.get('status'):
-            qs = qs.filter(status=notam_status)
-
-        qs, err = _apply_date_range(qs, 'effective_from', request, start_param='from', end_param='to')
-        if err:
-            return err
-
-        limit = _parse_int(request.query_params.get('limit'), 200, 2000)
-        serializer = NotamRecordSerializer(qs[:limit], many=True)
-        return Response(_envelope(serializer.data))
-
-
 class EarthquakeListView(APIView):
     """GET /api/earthquakes/ — query params: min_magnitude, hours, limit"""
 
@@ -441,7 +404,7 @@ class TopicEventsView(APIView):
 class SSEStreamView(View):
     """GET /api/sse/ — async Server-Sent Events from Redis pub/sub"""
 
-    SSE_CHANNELS = ('sse:stream', 'sse:prices', 'sse:notams', 'sse:earthquakes')
+    SSE_CHANNELS = ('sse:stream', 'sse:prices', 'sse:earthquakes')
 
     async def get(self, request):
         redis_url = os.environ.get('REDIS_URL', 'redis://localhost:6379/0')

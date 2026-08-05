@@ -239,11 +239,6 @@ TASK_RUN_RETENTION_DAYS = config('TASK_RUN_RETENTION_DAYS', default=30, cast=int
 NEWSLETTER_ENABLED = config('NEWSLETTER_ENABLED', default=True, cast=bool)
 ALERTS_ENABLED = config('ALERTS_ENABLED', default=False, cast=bool)
 STREAM_PRICES_ENABLED = config('STREAM_PRICES_ENABLED', default=True, cast=bool)
-# Default False: aviationweather.gov removed NOTAM data entirely (Jul 2026) — every
-# /api/data/notam request 404s. Re-enable once services/streams/notam.py is rewritten
-# against the FAA NOTAM API (external-api.faa.gov, requires client_id/client_secret,
-# per-location radius queries only — see the notam.py module docstring).
-STREAM_NOTAM_ENABLED = config('STREAM_NOTAM_ENABLED', default=False, cast=bool)
 STREAM_EARTHQUAKE_ENABLED = config('STREAM_EARTHQUAKE_ENABLED', default=True, cast=bool)
 STREAM_FOREX_ENABLED = config('STREAM_FOREX_ENABLED', default=True, cast=bool)
 # Default False: resume_deferred_backfill_task (api/crontab) is a watchdog for a

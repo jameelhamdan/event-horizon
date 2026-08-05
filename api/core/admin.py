@@ -375,28 +375,6 @@ class PriceTickAdmin(admin.ModelAdmin):
     readonly_fields = ["occurred_at"]
 
 
-@admin.register(models.NotamRecord)
-class NotamRecordAdmin(admin.ModelAdmin):
-    list_display = [
-        "notam_id", "notam_type", "status", "location_name",
-        "country_code", "effective_from", "effective_to",
-    ]
-    list_filter = ["status", "notam_type", "source_region", "country_code"]
-    search_fields = ["notam_id", "location_name", "country_code"]
-    readonly_fields = ["notam_id", "geometry", "raw_text", "fetched_at"]
-
-
-@admin.register(models.NotamZone)
-class NotamZoneAdmin(admin.ModelAdmin):
-    list_display = [
-        "notam_id", "notam_type", "is_active", "location_name",
-        "country_code", "effective_from", "effective_to", "updated_at",
-    ]
-    list_filter = ["is_active", "notam_type", "country_code"]
-    search_fields = ["notam_id", "location_name"]
-    readonly_fields = ["notam_id", "geometry", "updated_at"]
-
-
 @admin.register(models.EarthquakeRecord)
 class EarthquakeRecordAdmin(admin.ModelAdmin):
     list_display = [

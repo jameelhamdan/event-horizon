@@ -495,60 +495,6 @@ class Forecast(models.Model):
         return f'{self.symbol} h{self.horizon_days}d {self.direction} ({self.proba_up:.2f})'
 
 
-class NotamRecord(models.Model):
-    """NOTAM alert — append-only history."""
-    notam_id       = models.CharField(max_length=128, unique=True)  # unique=True creates index
-    source_region  = models.CharField(max_length=32)               # "FAA", "ICAO"
-    notam_type     = models.CharField(max_length=32)               # "TFR", "prohibited", "restricted", "danger"
-    status         = models.CharField(max_length=16)               # "active", "expired", "cancelled"
-    effective_from = models.DateTimeField()
-    effective_to   = models.DateTimeField(null=True, blank=True)
-    geometry       = models.JSONField(default=dict)                # GeoJSON Feature
-    altitude_min_ft = models.IntegerField(null=True, blank=True)
-    altitude_max_ft = models.IntegerField(null=True, blank=True)
-    location_name  = models.CharField(max_length=255, blank=True)
-    country_code   = models.CharField(max_length=4, blank=True)
-    raw_text       = models.TextField(blank=True)
-    fetched_at     = models.DateTimeField(auto_now_add=True)
-
-    objects = MongoManager()
-
-    class Meta:
-        ordering = ['-effective_from']
-        indexes = [
-            models.Index(fields=['effective_from', 'effective_to']),
-            models.Index(fields=['status']),
-            models.Index(fields=['country_code']),
-        ]
-
-    def __str__(self):
-        return f'{self.notam_id} [{self.status}]'
-
-
-class NotamZone(models.Model):
-    """Current live NOTAM zone — upserted on every fetch, not appended."""
-    notam_id        = models.CharField(max_length=128, unique=True)  # unique=True creates index
-    notam_type      = models.CharField(max_length=32)
-    geometry        = models.JSONField(default=dict)               # GeoJSON Feature
-    effective_from  = models.DateTimeField()
-    effective_to    = models.DateTimeField(null=True, blank=True)
-    is_active       = models.BooleanField(default=True)            # indexed via Meta.indexes
-    location_name   = models.CharField(max_length=255, blank=True)
-    country_code    = models.CharField(max_length=4, blank=True)
-    altitude_min_ft = models.IntegerField(null=True, blank=True)
-    altitude_max_ft = models.IntegerField(null=True, blank=True)
-    updated_at      = models.DateTimeField(auto_now=True)
-
-    objects = MongoManager()
-
-    class Meta:
-        ordering = ['-effective_from']
-        indexes = [models.Index(fields=['is_active']), models.Index(fields=['effective_to'])]
-
-    def __str__(self):
-        return f'{self.notam_id} ({"active" if self.is_active else "inactive"})'
-
-
 class EarthquakeRecord(models.Model):
     """USGS earthquake event."""
     usgs_id        = models.CharField(max_length=32, unique=True)   # unique=True creates index

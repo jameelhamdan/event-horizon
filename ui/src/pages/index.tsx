@@ -37,7 +37,6 @@ const QUICK_FILTERS = [
 ] as const;
 
 const OVERLAY_CONTROLS = [
-  { key: "notams", color: "#ff6644" },
   { key: "earthquakes", color: "#7c6ef8" },
   { key: "staticPoints", color: "#4fc3f7" },
 ] as const;
@@ -61,21 +60,19 @@ export default function IndexPage() {
   const [mobileTab, setMobileTab] = useState<"map" | "list">("map");
   const [sidebarOpen, setSidebarOpen] = useState(true);
 
-  const [showNotams, setShowNotams] = useState(true);
   const [showEarthquakes, setShowEarthquakes] = useState(true);
   const [showStaticPoints, setShowStaticPoints] = useState(true);
   const [streamRefresh, setStreamRefresh] = useState(0);
 
-  const overlayState = { notams: showNotams, earthquakes: showEarthquakes, staticPoints: showStaticPoints };
+  const overlayState = { earthquakes: showEarthquakes, staticPoints: showStaticPoints };
   const overlaySetters = {
-    notams: setShowNotams,
     earthquakes: setShowEarthquakes,
     staticPoints: setShowStaticPoints,
   };
-  const overlayLabels = { notams: t.notams, earthquakes: t.earthquakes, staticPoints: t.locations };
+  const overlayLabels = { earthquakes: t.earthquakes, staticPoints: t.locations };
 
   useSSE((event) => {
-    if (event.type === "notam_update" || event.type === "earthquake_update") {
+    if (event.type === "earthquake_update") {
       setStreamRefresh((n) => n + 1);
     }
   });
@@ -319,7 +316,6 @@ export default function IndexPage() {
                 selectedId={selectedId}
                 onSelectEvent={handleSelectEvent}
                 streamRefresh={streamRefresh}
-                showNotams={showNotams}
                 showEarthquakes={showEarthquakes}
                 showStaticPoints={showStaticPoints}
               />

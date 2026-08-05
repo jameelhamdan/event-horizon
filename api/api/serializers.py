@@ -1,7 +1,7 @@
 from rest_framework import serializers
 from core.models import (
     Article, Event, Source,
-    PriceTick, PriceBar, Forecast, NotamRecord, NotamZone, EarthquakeRecord, StaticPoint,
+    PriceTick, PriceBar, Forecast, EarthquakeRecord, StaticPoint,
     Topic, MarketSymbol,
 )
 from newsletter.models import DailyNewsletter
@@ -108,32 +108,6 @@ class PriceTickSerializer(serializers.ModelSerializer):
     class Meta:
         model = PriceTick
         fields = ['id', 'symbol', 'stream_key', 'name', 'value', 'change_pct', 'volume', 'occurred_at']
-
-
-class NotamRecordSerializer(serializers.ModelSerializer):
-    id = serializers.CharField(read_only=True)
-
-    class Meta:
-        model = NotamRecord
-        fields = [
-            'id', 'notam_id', 'source_region', 'notam_type', 'status',
-            'effective_from', 'effective_to', 'geometry',
-            'altitude_min_ft', 'altitude_max_ft',
-            'location_name', 'country_code', 'raw_text', 'fetched_at',
-        ]
-
-
-class NotamZoneSerializer(serializers.ModelSerializer):
-    id = serializers.CharField(read_only=True)
-
-    class Meta:
-        model = NotamZone
-        fields = [
-            'id', 'notam_id', 'notam_type', 'geometry', 'is_active',
-            'effective_from', 'effective_to',
-            'altitude_min_ft', 'altitude_max_ft',
-            'location_name', 'country_code', 'updated_at',
-        ]
 
 
 class EarthquakeRecordSerializer(serializers.ModelSerializer):

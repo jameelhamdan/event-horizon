@@ -26,7 +26,6 @@ export interface UIStrings {
   topicHistoryTitle: string
   topicHistoryEmpty: string
   allMonths: string
-  notams: string
   earthquakes: string
   locations: string
   minutesAgo: (n: number) => string
@@ -214,7 +213,6 @@ export interface UIStrings {
   mapTeuRankLabel: string
   mapTeuRank: (rank: string | number) => string
   // Map overlays
-  notamUntil: string
   earthquakeTsunami: string
   earthquakeDepth: string
   // Newsletter
@@ -267,7 +265,6 @@ export const UI: Record<Language, UIStrings> = {
     topicHistoryTitle: "Past topics",
     topicHistoryEmpty: "No topics for this period",
     allMonths: "All months",
-    notams: "NOTAMs",
     earthquakes: "Earthquakes",
     locations: "Locations",
     minutesAgo: (n) => `${n}m ago`,
@@ -479,7 +476,6 @@ export const UI: Record<Language, UIStrings> = {
     mapPortType: "Port type",
     mapTeuRankLabel: "TEU rank",
     mapTeuRank: (rank) => `#${rank} globally`,
-    notamUntil: "Until",
     earthquakeTsunami: "TSUNAMI",
     earthquakeDepth: "Depth:",
     invalidDateInUrl: "Invalid date in URL.",
@@ -527,7 +523,6 @@ export const UI: Record<Language, UIStrings> = {
     topicHistoryTitle: "مواضيع سابقة",
     topicHistoryEmpty: "لا مواضيع لهذه الفترة",
     allMonths: "كل الأشهر",
-    notams: "نوتام",
     earthquakes: "زلازل",
     locations: "مواقع",
     minutesAgo: (n) => `منذ ${n} د`,
@@ -740,7 +735,6 @@ export const UI: Record<Language, UIStrings> = {
     mapPortType: "نوع الميناء",
     mapTeuRankLabel: "ترتيب TEU",
     mapTeuRank: (rank) => `عالمياً #${rank}`,
-    notamUntil: "حتى",
     earthquakeTsunami: "تسونامي",
     earthquakeDepth: "العمق:",
     invalidDateInUrl: "تاريخ غير صحيح في الرابط.",

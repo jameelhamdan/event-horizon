@@ -158,12 +158,6 @@
       <form method="post" class="ops-tile">
         {% csrf_token %}
         <input type="hidden" name="dashboard_action" value="run_stream">
-        <button class="button" name="stream" value="notam">NOTAMs</button>
-        <p class="ops-tile-desc">Normal cadence: every 15 min.</p>
-      </form>
-      <form method="post" class="ops-tile">
-        {% csrf_token %}
-        <input type="hidden" name="dashboard_action" value="run_stream">
         <button class="button" name="stream" value="earthquakes">Earthquakes</button>
         <p class="ops-tile-desc">Normal cadence: every 5 min.</p>
       </form>

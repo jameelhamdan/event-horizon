@@ -213,7 +213,6 @@ def refresh_openrouter_models_task() -> dict:
 # stray enqueue of a disabled stream is still a no-op).
 _STREAM_FLAGS = {
     'prices': 'STREAM_PRICES_ENABLED',
-    'notam': 'STREAM_NOTAM_ENABLED',
     'earthquakes': 'STREAM_EARTHQUAKE_ENABLED',
     'forex': 'STREAM_FOREX_ENABLED',
 }
@@ -221,8 +220,8 @@ _STREAM_FLAGS = {
 
 @shared_task
 def run_stream_task(name: str) -> int:
-    """Run one stream collector by name ('prices' | 'notam' | 'earthquakes' |
-    'forex') — replaces the four identical per-stream wrapper tasks."""
+    """Run one stream collector by name ('prices' | 'earthquakes' | 'forex')
+    — replaces the identical per-stream wrapper tasks."""
     from django.conf import settings
     flag = _STREAM_FLAGS[name]
     if not getattr(settings, flag, False):

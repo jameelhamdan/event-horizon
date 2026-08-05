@@ -14,7 +14,6 @@ import {
 import { categoryColor } from "@/components/category"
 import { categoryShapeSvg } from "../category"
 import { timeAgo, CategoryBadge, EventMeta, useLocalizedField } from "./EventUI"
-import NotamOverlay from "../layers/NotamOverlay"
 import EarthquakeLayer from "../layers/EarthquakeLayer"
 import { fetchStaticPoints } from "../../api/streams"
 import { useLanguage } from "../../contexts/LanguageContext"
@@ -485,7 +484,6 @@ interface MapViewProps {
   selectedId: string | null
   onSelectEvent: (id: string) => void
   streamRefresh: number
-  showNotams: boolean
   showEarthquakes: boolean
   showStaticPoints: boolean
 }
@@ -495,7 +493,6 @@ export default function MapView({
   selectedId,
   onSelectEvent,
   streamRefresh,
-  showNotams,
   showEarthquakes,
   showStaticPoints,
 }: MapViewProps) {
@@ -541,7 +538,6 @@ export default function MapView({
         staticPoints={staticPoints}
         showStaticPoints={showStaticPoints}
       />
-      {showNotams && <NotamOverlay refresh={streamRefresh} />}
       {showEarthquakes && <EarthquakeLayer refresh={streamRefresh} />}
     </MapContainer>
   )

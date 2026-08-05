@@ -49,7 +49,7 @@ _TASK_ACTIONS = {
     'refresh_openrouter_models': ('refresh_openrouter_models_task', 'OpenRouter model refresh enqueued.'),
 }
 
-_STREAM_NAMES = ('prices', 'notam', 'earthquakes', 'forex')
+_STREAM_NAMES = ('prices', 'earthquakes', 'forex')
 
 
 def _handle_action(request):
@@ -268,7 +268,7 @@ def _handle_reprocess_corpus(request):
 
 
 def _handle_run_stream(request):
-    """Run one stream collector now (prices/notam/earthquakes/forex). The task
+    """Run one stream collector now (prices/earthquakes/forex). The task
     itself no-ops when the stream's feature flag is off, so this is always safe."""
     from services.queue import enqueue
     from services import tasks as T
