@@ -7,9 +7,10 @@ import {
 import { fetchForecastAccuracy } from "../../api/streams"
 import { useLanguage } from "../../contexts/LanguageContext"
 import type { ForecastAccuracyResponse } from "../../types"
+import { CARD, CHART_AXIS, CHART_REF, CHART_SERIES, CHART_TICK, CHART_TOOLTIP_BORDER, DOWN, TEXT_PRIMARY, UP } from "@/lib/theme"
 
-const POS = "#52c8a0"
-const NEG = "#e05252"
+const POS = UP
+const NEG = DOWN
 const HORIZONS = [1, 5]
 
 // FiveThirtyEight-style published track record: rolling weekly accuracy vs the coin-flip
@@ -87,18 +88,18 @@ export default function TrackRecord() {
           <LineChart data={series} margin={{ top: 4, right: 4, bottom: 0, left: 4 }}>
             <XAxis
               dataKey="t" type="number" scale="time" domain={["dataMin", "dataMax"]}
-              tickFormatter={fmtWeek} tick={{ fontSize: 9, fill: "#666677" }} stroke="#2a2a35" minTickGap={40}
+              tickFormatter={fmtWeek} tick={{ fontSize: 9, fill: CHART_TICK }} stroke={CHART_AXIS} minTickGap={40}
             />
             <YAxis domain={[0, 1]} hide />
-            <ReferenceLine y={0.5} stroke="#666677" strokeDasharray="4 3" />
+            <ReferenceLine y={0.5} stroke={CHART_REF} strokeDasharray="4 3" />
             <Line
-              type="monotone" dataKey="accuracy" stroke="#7c9ef8" strokeWidth={1.5}
+              type="monotone" dataKey="accuracy" stroke={CHART_SERIES} strokeWidth={1.5}
               dot={false} isAnimationActive={false}
             />
             <Tooltip
-              contentStyle={{ background: "#0f0f13", border: "1px solid #2a2a35", borderRadius: 6, fontSize: "0.7rem" }}
-              labelStyle={{ color: "#888899" }}
-              itemStyle={{ color: "#e8e8f0" }}
+              contentStyle={{ background: CARD, border: `1px solid ${CHART_TOOLTIP_BORDER}`, borderRadius: 6, fontSize: "0.7rem" }}
+              labelStyle={{ color: CHART_TICK }}
+              itemStyle={{ color: TEXT_PRIMARY }}
               labelFormatter={(ms) => fmtWeek(Number(ms))}
               formatter={(val) => [typeof val === "number" ? `${(val * 100).toFixed(0)}%` : String(val), ""]}
             />

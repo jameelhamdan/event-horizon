@@ -5,6 +5,7 @@ import { fetchPricesLatest } from "../../api/streams"
 import { useLanguage } from "../../contexts/LanguageContext"
 import type { PriceTick, StreamKey } from "../../types"
 import { cn } from "@/lib/utils"
+import { ACCENT_SOFT } from "@/lib/theme"
 
 // recharts is heavy — load it only when a user opens a price chart.
 const PriceChart = lazy(() => import("./PriceChart"))
@@ -13,7 +14,7 @@ const STREAM_KEYS: StreamKey[] = ["stock", "crypto", "commodity", "forex", "bond
 
 function changeColorClass(pct: number | null): string {
   if (pct == null) return "text-app-text-muted"
-  return pct >= 0 ? "text-app-accent-green" : "text-app-accent-red"
+  return pct >= 0 ? "text-app-up" : "text-app-down"
 }
 
 function formatValue(value: number, streamKey: StreamKey): string {
@@ -38,7 +39,7 @@ function PriceRow({ tick, flash, selected, onClick }: PriceRowProps) {
       onClick={onClick}
       onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onClick() } }}
       className={cn("price-row cursor-pointer", flash && "price-row-flash")}
-      style={selected ? { background: "#1e2030" } : undefined}
+      style={selected ? { background: ACCENT_SOFT } : undefined}
     >
       <span className="w-[72px] shrink-0 overflow-hidden text-ellipsis whitespace-nowrap text-[0.72rem] font-semibold tracking-[0.01em] text-app-text-body-dim">
         {tick.symbol}

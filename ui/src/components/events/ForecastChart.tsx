@@ -9,6 +9,7 @@ import { useLanguage } from "../../contexts/LanguageContext"
 import { buildEventMarkers, appendForecastTail } from "../../lib/forecastChart"
 import EventMarkerShape from "../markets/EventMarkerShape"
 import type { Forecast, PriceBar, EventSummary } from "../../types"
+import { CARD, CHART_AXIS, CHART_GRID, CHART_SERIES, CHART_TICK, CHART_TOOLTIP_BORDER, DOWN, FLAT, TEXT_PRIMARY, UP } from "@/lib/theme"
 
 interface ForecastChartProps {
   symbol: string
@@ -57,32 +58,32 @@ export default function ForecastChart({ symbol, forecast, height = 220, events =
   const locale = lang === "ar" ? "ar" : "en"
   const fmtDate = (ms: number) => new Date(ms).toLocaleDateString(locale, { month: "numeric", day: "numeric" })
 
-  const projColor = forecast?.direction === "up" ? "#52c8a0"
-    : forecast?.direction === "down" ? "#e05252" : "#888899"
+  const projColor = forecast?.direction === "up" ? UP
+    : forecast?.direction === "down" ? DOWN : FLAT
   // Validated-volatility symbols lead with expected magnitude, not direction — draw
   // the projection band neutral rather than red/green so it reads as a ± range.
   const showVolatility = !!forecast?.volatility_signal_validated && forecast?.predicted_volatility_pct != null
-  const bandColor = showVolatility ? "#888899" : projColor
+  const bandColor = showVolatility ? FLAT : projColor
 
   return (
     <div className="w-full">
       <ResponsiveContainer width="100%" height={height}>
         <ComposedChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
-          <CartesianGrid stroke="#2a2a35" strokeDasharray="3 3" />
+          <CartesianGrid stroke={CHART_GRID} strokeDasharray="3 3" />
           <XAxis
             dataKey="t" type="number" scale="time" domain={["dataMin", "dataMax"]}
-            tickFormatter={fmtDate} tick={{ fill: "#888899", fontSize: 10 }} minTickGap={40} stroke="#2a2a35"
+            tickFormatter={fmtDate} tick={{ fill: CHART_TICK, fontSize: 10 }} minTickGap={40} stroke={CHART_AXIS}
           />
-          <YAxis domain={["auto", "auto"]} tick={{ fill: "#888899", fontSize: 10 }} width={48} stroke="#2a2a35" />
+          <YAxis domain={["auto", "auto"]} tick={{ fill: CHART_TICK, fontSize: 10 }} width={48} stroke={CHART_AXIS} />
           <Tooltip
-            contentStyle={{ background: "#1a1a22", border: "1px solid #2a2a35", color: "#e8e8f0", fontSize: 12 }}
-            labelStyle={{ color: "#888899" }}
+            contentStyle={{ background: CARD, border: `1px solid ${CHART_TOOLTIP_BORDER}`, color: TEXT_PRIMARY, fontSize: 12 }}
+            labelStyle={{ color: CHART_TICK }}
             labelFormatter={(ms) => fmtDate(Number(ms))}
           />
           {forecast?.band_low != null && (
-            <Area dataKey="band" stroke="none" fill={bandColor} fillOpacity={0.12} isAnimationActive={false} />
+            <Area dataKey="band" stroke="none" fill={bandColor} fillOpacity={0.18} isAnimationActive={false} />
           )}
-          <Line type="monotone" dataKey="value" stroke="#7c9ef8" dot={false} strokeWidth={1.5} isAnimationActive={false} />
+          <Line type="monotone" dataKey="value" stroke={CHART_SERIES} dot={false} strokeWidth={1.5} isAnimationActive={false} />
           {markers.length > 0 && (
             <Scatter data={markers} dataKey="value" shape={EventMarkerShape} isAnimationActive={false} />
           )}

@@ -19,12 +19,21 @@ import { fetchStaticPoints } from "../../api/streams"
 import { useLanguage } from "../../contexts/LanguageContext"
 import type { EventSummary, StaticPoint, StaticPointType } from "../../types"
 import { cn } from "@/lib/utils"
+import {
+  MARKER_BOX_SHADOW,
+  MARKER_PLATE,
+  MARKER_RING_SELECTED,
+  TEXT_SECONDARY,
+} from "@/lib/theme"
 
+// Four infrastructure types that already carry glyph identity (see
+// POINT_TYPE_SYMBOL) plus a text label in the popup — colour was a third
+// redundant channel and the loudest palette on the map. Collapsed to neutral.
 const POINT_TYPE_COLOR: Record<StaticPointType, string> = {
-  exchange: "#4fc3f7",
-  commodity_exchange: "#ffb74d",
-  port: "#81c784",
-  central_bank: "#ce93d8",
+  exchange: TEXT_SECONDARY,
+  commodity_exchange: TEXT_SECONDARY,
+  port: TEXT_SECONDARY,
+  central_bank: TEXT_SECONDARY,
 }
 const POINT_TYPE_SYMBOL: Record<StaticPointType, string> = {
   exchange: "◈",
@@ -46,7 +55,7 @@ function makeStaticIcon(type: StaticPointType): L.DivIcon {
   const symbol = POINT_TYPE_SYMBOL[type]
   const size = 18
   return L.divIcon({
-    html: `<div style="width:${size}px;height:${size}px;border-radius:3px;background:${color}22;border:1.5px solid ${color}99;display:flex;align-items:center;justify-content:center;font-size:10px;color:${color};line-height:1">${symbol}</div>`,
+    html: `<div style="width:${size}px;height:${size}px;border-radius:3px;background:${MARKER_PLATE};border:1.5px solid ${color};box-shadow:${MARKER_BOX_SHADOW};display:flex;align-items:center;justify-content:center;font-size:10px;color:${color};line-height:1">${symbol}</div>`,
     className: "",
     iconSize: [size, size],
     iconAnchor: [size / 2, size / 2],
@@ -64,17 +73,11 @@ function StaticPointCard({ point }: { point: StaticPoint }) {
   const m = point.metadata
   return (
     <div
-      className="bg-app-card px-[0.8rem] py-[0.65rem]"
-      style={{ borderLeft: `3px solid ${color}` }}
+      className="border-l-[3px] border-l-app-border bg-app-card px-[0.8rem] py-[0.65rem]"
     >
       <div className="mb-[0.32rem] flex items-center justify-between">
         <span
-          className="rounded-[3px] px-[6px] py-[1px] text-[0.65rem] font-semibold"
-          style={{
-            background: color + "22",
-            color,
-            border: `1px solid ${color}55`,
-          }}
+          className="rounded-[3px] border border-app-border bg-app-surface px-[6px] py-[1px] text-[0.65rem] font-semibold text-app-text-secondary"
         >
           {symbol} {label}
         </span>
@@ -90,12 +93,7 @@ function StaticPointCard({ point }: { point: StaticPoint }) {
           {point.country}
         </span>
         <span
-          className="rounded-[3px] px-[5px] py-[1px] text-[0.63rem]"
-          style={{
-            background: color + "22",
-            color,
-            border: `1px solid ${color}44`,
-          }}
+          className="rounded-[3px] border border-app-border bg-app-surface px-[5px] py-[1px] text-[0.63rem] text-app-text-secondary"
         >
           {point.code}
         </span>
@@ -263,11 +261,14 @@ function makeClusterIcon(
   const dominant = Object.entries(catCount).sort(([, a], [, b]) => b - a)[0][0]
   const color = categoryColor(dominant)
 
-  const glow = hasSelected ? `, 0 0 0 3px ${color}66` : ""
+  const glow = hasSelected ? `, 0 0 0 3px ${MARKER_RING_SELECTED}` : ""
   const fontSize = size > 38 ? 14 : 12
+  // The opaque plate is load-bearing: a tinted fill is invisible on a light
+  // basemap, and it's the only way the count digit stays legible over
+  // arbitrary tile content. Keeping the plate neutral is what keeps it quiet.
   return L.divIcon({
-    html: `<div style="width:${size}px;height:${size}px;border-radius:50%;background:${color}22;border:2px solid ${color}88;display:flex;align-items:center;justify-content:center;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,0.55)${glow}">
-      <span style="color:${color};font-size:${fontSize}px;font-weight:700;font-family:-apple-system,BlinkMacSystemFont,sans-serif;line-height:1">${count}</span>
+    html: `<div style="width:${size}px;height:${size}px;border-radius:50%;background:${MARKER_PLATE};border:1.5px solid ${color};display:flex;align-items:center;justify-content:center;cursor:pointer;box-shadow:${MARKER_BOX_SHADOW}${glow}">
+      <span style="color:${color};font-size:${fontSize}px;font-weight:600;font-family:-apple-system,BlinkMacSystemFont,sans-serif;line-height:1">${count}</span>
     </div>`,
     className: "",
     iconSize: [size, size],
@@ -381,10 +382,7 @@ function ClusteredMarkers({
                   className="w-[264px] bg-app-card"
                   style={{ fontFamily: "inherit" }}
                 >
-                  <div
-                    className="px-[0.8rem] py-[0.65rem]"
-                    style={{ borderLeft: `3px solid ${color}` }}
-                  >
+                  <div className="border-l-[3px] border-l-app-border px-[0.8rem] py-[0.65rem]">
                     <div className="mb-[0.32rem] flex items-center justify-between">
                       <CategoryBadge category={ev.category} compact />
                       <span className="text-[0.7rem] text-app-text-muted">
@@ -435,18 +433,16 @@ function ClusteredMarkers({
                   · {t.eventCount(cluster.events.length)}
                 </div>
                 {cluster.events.map((ev) => {
-                  const color = categoryColor(ev.category)
                   return (
                     <div
                       key={ev.id}
                       onClick={() => onSelectEvent(ev.id)}
                       className={cn(
-                        "cursor-pointer border-b border-app-border px-[0.8rem] py-[0.55rem]",
+                        "cursor-pointer border-b border-l-[3px] border-app-border px-[0.8rem] py-[0.55rem]",
                         selectedId === ev.id
-                          ? "bg-app-card-selected"
-                          : "bg-transparent"
+                          ? "border-l-app-accent bg-app-card-selected"
+                          : "border-l-transparent bg-transparent"
                       )}
-                      style={{ borderLeft: `3px solid ${color}` }}
                     >
                       <div className="mb-[0.2rem] flex items-center justify-between">
                         <CategoryBadge category={ev.category} compact />
@@ -522,12 +518,12 @@ export default function MapView({
         [90, 180],
       ]}
       maxBoundsViscosity={1.0}
-      className="h-full w-full bg-app-surface [direction:ltr]"
+      className="h-full w-full bg-app-panel [direction:ltr]"
       zoomControl
     >
       <TileLayer
-        attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-        url="https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png"
+        attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>'
+        url="https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png"
       />
       <FlyToSelected events={events} selectedId={selectedId} />
       <FlyToLatest events={events} />

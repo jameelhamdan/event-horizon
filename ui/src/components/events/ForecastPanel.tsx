@@ -7,6 +7,7 @@ import { useLanguage } from "../../contexts/LanguageContext"
 import type { Forecast, ForecastAccuracy, EventSummary } from "../../types"
 import ForecastChart from "./ForecastChart"
 import { cn } from "@/lib/utils"
+import { UP, DOWN, FLAT } from "@/lib/theme"
 
 const POLL_INTERVAL_MS = 60_000
 const HORIZONS = [1, 5] as const
@@ -19,7 +20,7 @@ interface ForecastPanelProps {
 }
 
 const DIR_COLOR: Record<string, string> = {
-  up: "#52c8a0", down: "#e05252", neutral: "#888899",
+  up: UP, down: DOWN, neutral: FLAT,
 }
 const DIR_ARROW: Record<string, string> = { up: "▲", down: "▼", neutral: "→" }
 

@@ -12,6 +12,7 @@ import EventMarkerShape from "./EventMarkerShape"
 import WhyMoving from "./WhyMoving"
 import AlertSubscribeForm from "./AlertSubscribeForm"
 import type { StreamKey, PricePoint, EventSummary, Forecast } from "../../types"
+import { CARD, CHART_AXIS, CHART_GRID, CHART_TICK, CHART_TOOLTIP_BORDER, CHART_VOLUME, DOWN, FLAT, TEXT_PRIMARY, UP } from "@/lib/theme"
 
 function fmtValue(v: number, streamKey: StreamKey): string {
   if (streamKey === "forex") return v.toFixed(4)
@@ -124,7 +125,7 @@ export default function SymbolDetail({ symbol, streamKey, name, days, events = [
   }, [data])
 
   const up = (stats?.changePct ?? 0) >= 0
-  const lineColor = up ? "#52c8a0" : "#e05252"
+  const lineColor = up ? UP : DOWN
   const hasVolume = data.some((p) => p.volume != null && p.volume > 0)
   const gradientId = `grad-${symbol.replace(/[^a-zA-Z0-9]/g, "")}`
   const markers = useMemo(() => buildEventMarkers(events, symbol, data, lang), [events, symbol, data, lang])
@@ -137,8 +138,8 @@ export default function SymbolDetail({ symbol, streamKey, name, days, events = [
     const pts: ChartPoint[] = data.map((p) => ({ t: p.t, value: p.value, volume: p.volume }))
     return appendForecastCone(pts, forecasts)
   }, [data, forecasts])
-  const projColor = forecast?.direction === "up" ? "#52c8a0"
-    : forecast?.direction === "down" ? "#e05252" : "#888899"
+  const projColor = forecast?.direction === "up" ? UP
+    : forecast?.direction === "down" ? DOWN : FLAT
 
   return (
     <section className="flex min-w-0 flex-col overflow-hidden rounded-lg border border-app-border bg-app-surface">
@@ -195,18 +196,18 @@ export default function SymbolDetail({ symbol, streamKey, name, days, events = [
                   <stop offset="100%" stopColor={lineColor} stopOpacity={0} />
                 </linearGradient>
               </defs>
-              <CartesianGrid stroke="#20202a" vertical={false} />
+              <CartesianGrid stroke={CHART_GRID} vertical={false} />
               <XAxis
                 dataKey="t" type="number" scale="time" domain={["dataMin", "dataMax"]}
-                tickFormatter={fmtTime} tick={{ fontSize: 10, fill: "#666677" }} stroke="#2a2a35" minTickGap={48}
+                tickFormatter={fmtTime} tick={{ fontSize: 10, fill: CHART_TICK }} stroke={CHART_AXIS} minTickGap={48}
               />
               <YAxis
                 yAxisId="price" orientation="right" domain={["auto", "auto"]} width={56}
-                tick={{ fontSize: 10, fill: "#666677" }} stroke="#2a2a35"
+                tick={{ fontSize: 10, fill: CHART_TICK }} stroke={CHART_AXIS}
                 tickFormatter={(v: number) => fmtValue(v, streamKey)}
               />
               {hasVolume && <YAxis yAxisId="vol" hide domain={[0, (dataMax: number) => dataMax * 4]} />}
-              {hasVolume && <Bar yAxisId="vol" dataKey="volume" fill="#23232f" isAnimationActive={false} />}
+              {hasVolume && <Bar yAxisId="vol" dataKey="volume" fill={CHART_VOLUME} isAnimationActive={false} />}
               <Area
                 yAxisId="price" type="monotone" dataKey="value" stroke="none"
                 fill={`url(#${gradientId})`} isAnimationActive={false}
@@ -235,9 +236,9 @@ export default function SymbolDetail({ symbol, streamKey, name, days, events = [
                 />
               )}
               <Tooltip
-                contentStyle={{ background: "#0f0f13", border: "1px solid #2a2a35", borderRadius: 6, fontSize: "0.72rem" }}
-                labelStyle={{ color: "#888899" }}
-                itemStyle={{ color: "#e8e8f0" }}
+                contentStyle={{ background: CARD, border: `1px solid ${CHART_TOOLTIP_BORDER}`, borderRadius: 6, fontSize: "0.72rem" }}
+                labelStyle={{ color: CHART_TICK }}
+                itemStyle={{ color: TEXT_PRIMARY }}
                 labelFormatter={(ms) => fmtTime(Number(ms))}
                 formatter={(val, n) =>
                   n === "value"

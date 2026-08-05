@@ -3,6 +3,7 @@
 import { useMemo } from "react"
 import { useLanguage } from "../../contexts/LanguageContext"
 import type { EventSummary } from "../../types"
+import { SEV_1, SEV_2, SEV_3, SEV_4 } from "@/lib/theme"
 
 // CNN Fear&Greed-style one-glance dial: today's total routed |weight| across the panel,
 // placed against the whole window's daily distribution → Quiet / Normal / Elevated / Intense.
@@ -30,7 +31,10 @@ export default function PressureGauge({ events }: { events: EventSummary[] }) {
 
   if (level == null) return null
 
-  const color = frac < 0.25 ? "#52c8a0" : frac < 0.75 ? "#7c9ef8" : frac < 0.92 ? "#e0a052" : "#e05252"
+  // Sequential ramp. The previous one ran green -> blue -> orange -> red, which
+  // crossed hue families mid-scale and read as four unrelated states rather
+  // than one rising quantity.
+  const color = frac < 0.25 ? SEV_1 : frac < 0.75 ? SEV_2 : frac < 0.92 ? SEV_3 : SEV_4
 
   return (
     <div className="flex items-center gap-2 rounded-md border border-app-border bg-app-surface px-3 py-1.5">

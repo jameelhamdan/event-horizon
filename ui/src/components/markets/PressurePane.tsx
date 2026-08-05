@@ -7,10 +7,11 @@ import {
 import { useLanguage } from "../../contexts/LanguageContext"
 import { dailyPressure } from "../../lib/pressure"
 import type { EventSummary } from "../../types"
+import { CARD, CHART_AXIS, CHART_GRID, CHART_SERIES, CHART_TICK, CHART_TOOLTIP_BORDER, DOWN, TEXT_PRIMARY, UP } from "@/lib/theme"
 
-const POS = "#52c8a0"
-const NEG = "#e05252"
-const SENTI = "#7c9ef8"
+const POS = UP
+const NEG = DOWN
+const SENTI = CHART_SERIES
 
 const CAP_DAYS = 90
 
@@ -41,18 +42,18 @@ export default function PressurePane({ symbol, events, loading, days }: Pressure
     <div className="flex flex-col gap-1">
       <ResponsiveContainer width="100%" height={140}>
         <ComposedChart data={data} margin={{ top: 4, right: 8, bottom: 0, left: 8 }} syncId="market-detail" syncMethod="value">
-          <CartesianGrid stroke="#20202a" vertical={false} />
+          <CartesianGrid stroke={CHART_GRID} vertical={false} />
           <XAxis
             dataKey="t" type="number" scale="time" domain={["dataMin", "dataMax"]}
-            tickFormatter={fmtTime} tick={{ fontSize: 10, fill: "#666677" }} stroke="#2a2a35" minTickGap={48}
+            tickFormatter={fmtTime} tick={{ fontSize: 10, fill: CHART_TICK }} stroke={CHART_AXIS} minTickGap={48}
           />
           <YAxis
             yAxisId="net" orientation="right" width={56}
-            tick={{ fontSize: 10, fill: "#666677" }} stroke="#2a2a35"
+            tick={{ fontSize: 10, fill: CHART_TICK }} stroke={CHART_AXIS}
             tickFormatter={(v: number) => v.toFixed(1)}
           />
           <YAxis yAxisId="senti" hide domain={[-1, 1]} />
-          <ReferenceLine yAxisId="net" y={0} stroke="#2a2a35" />
+          <ReferenceLine yAxisId="net" y={0} stroke={CHART_AXIS} />
           <Bar yAxisId="net" dataKey="net" isAnimationActive={false} maxBarSize={8}>
             {data.map((d) => (
               <Cell key={d.t} fill={d.net >= 0 ? POS : NEG} fillOpacity={0.75} />
@@ -63,9 +64,9 @@ export default function PressurePane({ symbol, events, loading, days }: Pressure
             strokeWidth={1.25} dot={false} connectNulls isAnimationActive={false}
           />
           <Tooltip
-            contentStyle={{ background: "#0f0f13", border: "1px solid #2a2a35", borderRadius: 6, fontSize: "0.72rem" }}
-            labelStyle={{ color: "#888899" }}
-            itemStyle={{ color: "#e8e8f0" }}
+            contentStyle={{ background: CARD, border: `1px solid ${CHART_TOOLTIP_BORDER}`, borderRadius: 6, fontSize: "0.72rem" }}
+            labelStyle={{ color: CHART_TICK }}
+            itemStyle={{ color: TEXT_PRIMARY }}
             labelFormatter={(ms) => fmtTime(Number(ms))}
             formatter={(val, key) => [
               typeof val === "number" ? val.toFixed(2) : String(val),

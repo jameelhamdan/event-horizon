@@ -6,16 +6,21 @@ import {
 } from "recharts"
 import { fetchPriceBars } from "../../api/streams"
 import { useLanguage } from "../../contexts/LanguageContext"
+import { SERIES as SERIES_COLORS } from "@/lib/theme"
+import { CARD, CHART_AXIS, CHART_GRID, CHART_TICK, CHART_TOOLTIP_BORDER, TEXT_PRIMARY } from "@/lib/theme"
 
 // A small, representative slice of the forecast panel symbols. Overlaying every symbol would be
 // unreadable, so we pick cross-asset bellwethers (metal / energy / dollar / equity / crypto / vol).
-const SERIES: { symbol: string; label: string; color: string }[] = [
-  { symbol: "GC=F", label: "Gold", color: "#e0c852" },
-  { symbol: "CL=F", label: "Oil", color: "#e09652" },
-  { symbol: "DX-Y.NYB", label: "USD", color: "#52c8a0" },
-  { symbol: "SPY", label: "SPY", color: "#7c9ef8" },
-  { symbol: "BTC-USD", label: "BTC", color: "#c852c8" },
-  { symbol: "^VIX", label: "VIX", color: "#e05252" },
+// The one place near-monochrome doesn't apply: six overlaid series can't be told
+// apart by shape. Low-chroma palette, with dash patterns as a second channel so
+// the chart is still readable without relying on colour alone.
+const SERIES: { symbol: string; label: string; color: string; dash?: string }[] = [
+  { symbol: "GC=F", label: "Gold", color: SERIES_COLORS.gold },
+  { symbol: "CL=F", label: "Oil", color: SERIES_COLORS.oil, dash: "5 3" },
+  { symbol: "DX-Y.NYB", label: "USD", color: SERIES_COLORS.usd },
+  { symbol: "SPY", label: "SPY", color: SERIES_COLORS.spy, dash: "5 3" },
+  { symbol: "BTC-USD", label: "BTC", color: SERIES_COLORS.btc },
+  { symbol: "^VIX", label: "VIX", color: SERIES_COLORS.vix, dash: "2 3" },
 ]
 
 interface Row {
@@ -83,25 +88,26 @@ export default function IndicatorsLineChart({ days = 90, height = 260 }: Indicat
     <div className="w-full">
       <ResponsiveContainer width="100%" height={height}>
         <LineChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
-          <CartesianGrid stroke="#2a2a35" strokeDasharray="3 3" />
-          <XAxis dataKey="date" tick={{ fill: "#888899", fontSize: 10 }} minTickGap={40} stroke="#2a2a35" />
+          <CartesianGrid stroke={CHART_GRID} strokeDasharray="3 3" />
+          <XAxis dataKey="date" tick={{ fill: CHART_TICK, fontSize: 10 }} minTickGap={40} stroke={CHART_AXIS} />
           <YAxis
-            tick={{ fill: "#888899", fontSize: 10 }} width={44} stroke="#2a2a35"
+            tick={{ fill: CHART_TICK, fontSize: 10 }} width={44} stroke={CHART_AXIS}
             tickFormatter={(v: number) => `${v >= 0 ? "+" : ""}${v.toFixed(0)}%`}
           />
           <Tooltip
-            contentStyle={{ background: "#1a1a22", border: "1px solid #2a2a35", color: "#e8e8f0", fontSize: 12 }}
-            labelStyle={{ color: "#888899" }}
+            contentStyle={{ background: CARD, border: `1px solid ${CHART_TOOLTIP_BORDER}`, color: TEXT_PRIMARY, fontSize: 12 }}
+            labelStyle={{ color: CHART_TICK }}
             formatter={(v, name) => {
               const n = typeof v === "number" ? v : Number(v)
               return [`${n >= 0 ? "+" : ""}${n.toFixed(2)}%`, name]
             }}
           />
-          <Legend wrapperStyle={{ fontSize: 11, color: "#888899" }} />
+          <Legend wrapperStyle={{ fontSize: 11, color: CHART_TICK }} />
           {present.map((s) => (
             <Line
               key={s.symbol} type="monotone" dataKey={s.symbol} name={s.label}
-              stroke={s.color} dot={false} strokeWidth={1.5} connectNulls isAnimationActive={false}
+              stroke={s.color} strokeDasharray={s.dash} dot={false} strokeWidth={1.5}
+              connectNulls isAnimationActive={false}
             />
           ))}
         </LineChart>

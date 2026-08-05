@@ -6,17 +6,20 @@ import { fetchEarthquakes } from "../../api/streams";
 import type { EarthquakeRecord } from "../../types";
 import { useLanguage } from "../../contexts/LanguageContext";
 import { timeAgo } from "../events/EventUI";
+import { SEV_1, SEV_2, SEV_3, SEV_4, TEXT_MUTED } from "@/lib/theme"
 
+// USGS alert levels map onto the shared severity ramp rather than carrying their
+// own green/yellow/orange/red palette.
 const ALERT_COLORS: Record<string, string> = {
-  red: "#e05252",
-  orange: "#e09652",
-  yellow: "#e0c852",
-  green: "#52c8a0",
+  red: SEV_4,
+  orange: SEV_3,
+  yellow: SEV_2,
+  green: SEV_1,
 };
 
 function quakeColor(alert: string, tsunami: boolean): string {
-  if (tsunami) return "#e05252";
-  return ALERT_COLORS[alert.toLowerCase()] ?? "#7c6ef8";
+  if (tsunami) return SEV_4;
+  return ALERT_COLORS[alert.toLowerCase()] ?? TEXT_MUTED;
 }
 
 function quakeRadius(magnitude: number): number {
@@ -53,15 +56,15 @@ export default function EarthquakeLayer({ refresh, minMagnitude = 3.0, hours = 2
             pathOptions={{
               color,
               fillColor: color,
-              fillOpacity: 0.35,
-              weight: 1,
+              fillOpacity: 0.45,
+              weight: 1.5,
             }}
           >
             <Popup closeButton={false}>
               <div className="font-inherit min-w-[180px] text-[0.78rem] leading-normal">
                 <div className="mb-1 text-[0.85rem] font-bold" style={{ color }}>
                   M{q.magnitude.toFixed(1)} {q.magnitude_type.toUpperCase()}
-                  {q.tsunami_alert && <span className="ml-1.5 text-[0.7rem] text-app-accent-red">⚠ {t.earthquakeTsunami}</span>}
+                  {q.tsunami_alert && <span className="ml-1.5 text-[0.7rem] text-app-sev-4">⚠ {t.earthquakeTsunami}</span>}
                 </div>
                 <div className="mb-0.5 text-app-text-body-dim">{q.location_name}</div>
                 {q.depth_km != null && (

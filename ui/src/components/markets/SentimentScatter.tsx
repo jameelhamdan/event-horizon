@@ -8,6 +8,7 @@ import { fetchPriceBars } from "../../api/streams"
 import { useLanguage } from "../../contexts/LanguageContext"
 import { eventTime, symbolWeight } from "../../lib/pressure"
 import type { EventSummary } from "../../types"
+import { CARD, CHART_AXIS, CHART_FIT, CHART_GRID, CHART_SERIES, CHART_TICK, CHART_TOOLTIP_BORDER, TEXT_PRIMARY } from "@/lib/theme"
 
 const MIN_WEEKS = 8
 
@@ -113,29 +114,29 @@ export default function SentimentScatter({ symbol, events, days }: {
     <div className="flex flex-col gap-1">
       <ResponsiveContainer width="100%" height={200}>
         <ScatterChart margin={{ top: 8, right: 8, bottom: 4, left: 8 }}>
-          <CartesianGrid stroke="#20202a" />
+          <CartesianGrid stroke={CHART_GRID} />
           <XAxis
             dataKey="senti" type="number" domain={["auto", "auto"]} name={t.pressureSentiment}
-            tick={{ fontSize: 10, fill: "#666677" }} stroke="#2a2a35"
+            tick={{ fontSize: 10, fill: CHART_TICK }} stroke={CHART_AXIS}
             tickFormatter={(v: number) => v.toFixed(1)}
           />
           <YAxis
             dataKey="ret" type="number" domain={["auto", "auto"]} width={44}
-            tick={{ fontSize: 10, fill: "#666677" }} stroke="#2a2a35"
+            tick={{ fontSize: 10, fill: CHART_TICK }} stroke={CHART_AXIS}
             tickFormatter={(v: number) => `${v.toFixed(0)}%`}
           />
-          <ReferenceLine y={0} stroke="#2a2a35" />
-          <Scatter data={points} fill="#7c9ef8" fillOpacity={0.75} isAnimationActive={false} />
+          <ReferenceLine y={0} stroke={CHART_AXIS} />
+          <Scatter data={points} fill={CHART_SERIES} fillOpacity={0.6} isAnimationActive={false} />
           {fitLine.length === 2 && (
             <Line
-              data={fitLine} dataKey="ret" type="linear" stroke="#c9a86a"
+              data={fitLine} dataKey="ret" type="linear" stroke={CHART_FIT}
               strokeDasharray="5 4" dot={false} isAnimationActive={false}
             />
           )}
           <Tooltip
-            contentStyle={{ background: "#0f0f13", border: "1px solid #2a2a35", borderRadius: 6, fontSize: "0.7rem" }}
-            labelStyle={{ color: "#888899" }}
-            itemStyle={{ color: "#e8e8f0" }}
+            contentStyle={{ background: CARD, border: `1px solid ${CHART_TOOLTIP_BORDER}`, borderRadius: 6, fontSize: "0.7rem" }}
+            labelStyle={{ color: CHART_TICK }}
+            itemStyle={{ color: TEXT_PRIMARY }}
             formatter={(val, key) => [
               typeof val === "number" ? (key === "ret" ? `${val.toFixed(2)}%` : val.toFixed(2)) : String(val),
               key === "ret" ? "%" : t.pressureSentiment,

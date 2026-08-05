@@ -14,6 +14,7 @@ import TopicHistory from "../components/topics/TopicHistory";
 import type { EventSummary, EventFilters, Topic } from "../types";
 import { cn } from "@/lib/utils";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
+import { ACCENT, SEV_3, TEXT_SECONDARY } from "@/lib/theme"
 
 const MapView = lazy(() => import("../components/events/MapView"));
 const POLL_INTERVAL_MS = 60_000;
@@ -37,8 +38,8 @@ const QUICK_FILTERS = [
 ] as const;
 
 const OVERLAY_CONTROLS = [
-  { key: "earthquakes", color: "#7c6ef8" },
-  { key: "staticPoints", color: "#4fc3f7" },
+  { key: "earthquakes", color: SEV_3 },
+  { key: "staticPoints", color: TEXT_SECONDARY },
 ] as const;
 
 type QuickFilter = (typeof QUICK_FILTERS)[number]["value"] | "";
@@ -272,7 +273,7 @@ export default function IndexPage() {
           <div className="flex h-[34px] items-center gap-[0.2rem] overflow-x-auto border-t border-app-border px-3 [scrollbar-width:none]">
             {topics.map((topic) => {
               const isActive = activeTopic === topic.slug;
-              const color = topic.category ? categoryColor(topic.category) : "#7c9ef8";
+              const color = topic.category ? categoryColor(topic.category) : ACCENT;
               return (
                 <button
                   key={topic.slug}
@@ -283,7 +284,7 @@ export default function IndexPage() {
                 >
                   <span
                     className="inline-block h-[5px] w-[5px] shrink-0 rounded-full"
-                    style={{ backgroundColor: isActive ? color : color + "99", flexShrink: 0 }}
+                    style={{ backgroundColor: color, flexShrink: 0 }}
                   />
                   {topic.name}
                 </button>

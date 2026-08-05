@@ -54,7 +54,7 @@ export default function SubscribePopup() {
               </p>
 
               {status === "success" ? (
-                <p className="text-[0.8rem] leading-[1.5] text-app-accent-green">
+                <p className="text-[0.8rem] leading-[1.5] text-app-up">
                   {message ?? t.checkEmailConfirm}
                 </p>
               ) : (
@@ -72,12 +72,12 @@ export default function SubscribePopup() {
                   <Button
                     type="submit"
                     disabled={status === "loading"}
-                    className="w-full border-none bg-app-accent-red text-[0.8rem] font-semibold text-white hover:bg-app-accent-red/90"
+                    className="w-full border-none bg-app-accent text-[0.8rem] font-semibold text-white hover:bg-app-accent/90"
                   >
                     {status === "loading" ? t.subscribingLabel : t.subscribe}
                   </Button>
                   {status === "error" && message && (
-                    <p className="text-[0.73rem] text-app-accent-red">{message}</p>
+                    <p className="text-[0.73rem] text-app-down">{message}</p>
                   )}
                 </form>
               )}

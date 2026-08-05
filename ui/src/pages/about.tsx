@@ -18,7 +18,7 @@ function AboutContent() {
   return (
     <div className="px-8 py-12 md:py-16 lg:py-20">
       <header className="mb-12 text-center">
-        <div className="mb-4 inline-block rounded-full border border-app-accent-red/20 bg-app-accent-red/10 px-3 py-1 text-xs font-semibold uppercase tracking-wider text-app-accent-red">
+        <div className="mb-4 inline-block rounded-full border border-app-accent-border bg-app-accent-soft px-3 py-1 text-xs font-semibold uppercase tracking-wider text-app-accent">
           {t.openSourceRealtime}
         </div>
         <h1 className="mb-4">

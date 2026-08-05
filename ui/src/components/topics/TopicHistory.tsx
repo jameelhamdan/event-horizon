@@ -79,8 +79,8 @@ export default function TopicHistory({ onTopicClick, activeTopic }: TopicHistory
                     className={cn(
                       "cursor-pointer rounded-full border px-[0.45rem] py-[0.1rem] text-[0.66rem] leading-[1.4] transition-colors",
                       active
-                        ? "border-[#7c9ef8] bg-[#1e2540] text-[#7c9ef8]"
-                        : "border-[#2a2a44] bg-[#1a1a2e] text-[#8888aa] hover:border-[#7c9ef8] hover:text-[#7c9ef8]",
+                        ? "border-app-accent-border bg-app-accent-soft text-app-accent"
+                        : "border-app-border bg-app-surface text-app-text-secondary hover:border-app-accent-border hover:text-app-accent",
                     )}
                   >
                     {tp.name}

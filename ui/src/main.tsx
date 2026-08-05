@@ -15,8 +15,6 @@ import NewsletterConfirmPage from "@/pages/newsletter/confirm";
 import NewsletterUnsubscribePage from "@/pages/newsletter/unsubscribe";
 import CookieConsent from "@/components/CookieConsent";
 
-document.documentElement.classList.add('dark')
-
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
     <LanguageProvider>

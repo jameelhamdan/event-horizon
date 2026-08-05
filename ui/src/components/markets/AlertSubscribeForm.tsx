@@ -55,7 +55,7 @@ export default function AlertSubscribeForm({ symbol }: AlertSubscribeFormProps) 
               {t.alertSubscribeTitle} — {symbol}
             </div>
             {status === "success" ? (
-              <p className="text-[0.78rem] leading-snug text-app-accent-green">{message}</p>
+              <p className="text-[0.78rem] leading-snug text-app-up">{message}</p>
             ) : (
               <form onSubmit={handleSubmit} className="flex flex-col gap-2">
                 <Input
@@ -86,12 +86,12 @@ export default function AlertSubscribeForm({ symbol }: AlertSubscribeFormProps) 
                 <Button
                   type="submit"
                   disabled={status === "loading"}
-                  className="w-full border-none bg-app-accent-red text-[0.78rem] font-semibold text-white hover:bg-app-accent-red/90"
+                  className="w-full border-none bg-app-accent text-[0.78rem] font-semibold text-white hover:bg-app-accent/90"
                 >
                   {status === "loading" ? t.alertSubscribing : t.alertSubscribeButton}
                 </Button>
                 {status === "error" && message && (
-                  <p className="text-[0.7rem] text-app-accent-red">{message}</p>
+                  <p className="text-[0.7rem] text-app-down">{message}</p>
                 )}
               </form>
             )}

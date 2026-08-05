@@ -20,7 +20,7 @@ export function SiteLogo({ size = "sm" }: SiteLogoProps) {
   return (
     <span dir="ltr" className="inline-flex">
       <span className={cn(sizeClass, "text-foreground")}>{base}</span>
-      {tld && <span className={cn(sizeClass, "text-app-accent-red")}>{tld}</span>}
+      {tld && <span className={cn(sizeClass, "text-app-accent")}>{tld}</span>}
     </span>
   );
 }

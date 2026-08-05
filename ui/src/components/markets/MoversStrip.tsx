@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react"
 import { fetchPricesLatest } from "../../api/streams"
 import { useLanguage } from "../../contexts/LanguageContext"
 import type { PriceTick, StreamKey } from "../../types"
+import { DOWN, UP } from "@/lib/theme"
 
 const POLL_INTERVAL_MS = 60_000
 
@@ -76,7 +77,7 @@ export default function MoversStrip({ onSelect, selectedSymbol }: MoversStripPro
                   <span className="font-mono font-semibold text-app-text-primary">{tk.symbol}</span>
                   <span
                     className="font-mono tabular-nums"
-                    style={{ color: up ? "#52c8a0" : "#e05252" }}
+                    style={{ color: up ? UP : DOWN }}
                   >
                     {up ? "+" : ""}{pct.toFixed(2)}%
                   </span>

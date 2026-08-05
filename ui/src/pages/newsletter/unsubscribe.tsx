@@ -67,7 +67,7 @@ export default function UnsubscribePage() {
         )}
         {status === "error" && (
           <>
-            <div className="mb-5 text-[2rem] leading-none text-app-accent-red">✕</div>
+            <div className="mb-5 text-[2rem] leading-none text-app-down">✕</div>
             <h1 className="mb-3 text-[1.4rem] font-bold tracking-[-0.01em] text-app-text-heading">
               {t.invalidLink}
             </h1>

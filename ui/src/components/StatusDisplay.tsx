@@ -11,7 +11,7 @@ export default function StatusDisplay({ status, message, className }: StatusDisp
     <div
       className={cn(
         "py-8 text-center text-[0.85rem]",
-        status === "error" ? "text-app-accent-red" : "text-app-text-ghost",
+        status === "error" ? "text-app-down" : "text-app-text-ghost",
         className,
       )}
     >

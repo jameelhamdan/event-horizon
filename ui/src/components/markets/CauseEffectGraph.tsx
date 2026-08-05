@@ -7,6 +7,7 @@ import { categoryColor } from "@/components/category"
 import { categoryLabel } from "../../i18n/categories"
 import { symbolStreamKey } from "../../lib/symbols"
 import type { EventSummary, StreamKey } from "../../types"
+import { ACCENT, CHART_FIT, DOWN, TEXT_PRIMARY, UP } from "@/lib/theme"
 
 // Short display labels for well-known symbols; anything else falls back to its
 // MarketSymbol name. The panel itself is DB-driven (fetched from /api/symbols/),
@@ -27,8 +28,8 @@ const SHORT_LABELS: Record<string, string> = {
 const FALLBACK_PANEL: { symbol: string; label: string }[] =
   Object.entries(SHORT_LABELS).map(([symbol, label]) => ({ symbol, label }))
 const CAT_ORDER = ["conflict", "economic", "political", "disaster", "health", "general"]
-const POS = "#52c8a0"
-const NEG = "#e05252"
+const POS = UP
+const NEG = DOWN
 const MAX_TOPICS = 8
 
 type Mode = "categories" | "topics"
@@ -136,7 +137,7 @@ export default function CauseEffectGraph({ mode, events, loading, onSelectSymbol
 
   const causeName = (cause: string) =>
     mode === "categories" ? categoryLabel(lang, cause) : cause.replace(/-/g, " ")
-  const causeCol = (cause: string) => (mode === "categories" ? categoryColor(cause) : "#c9a86a")
+  const causeCol = (cause: string) => (mode === "categories" ? categoryColor(cause) : CHART_FIT)
 
   if (loading) return <p className="py-6 text-center text-xs text-app-text-muted">…</p>
   if (shown.length === 0)
@@ -221,10 +222,10 @@ export default function CauseEffectGraph({ mode, events, loading, onSelectSymbol
               if (onSelectSymbol && sk) onSelectSymbol(s.symbol, sk, s.label)
             }}
           >
-            <circle cx={rightX} cy={symYs[s.symbol]} r={6} fill="#7c9ef8" />
+            <circle cx={rightX} cy={symYs[s.symbol]} r={6} fill={ACCENT} />
             <text
               x={rightX + 12} y={symYs[s.symbol]} textAnchor="start" dominantBaseline="middle"
-              fontSize={11} fill="#e8e8f0" fontFamily="monospace"
+              fontSize={11} fill={TEXT_PRIMARY} fontFamily="monospace"
             >
               {s.label}
             </text>

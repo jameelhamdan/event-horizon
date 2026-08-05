@@ -6,132 +6,121 @@
 @import "shadcn/tailwind.css";
 @import "@fontsource-variable/inter";
 
-@custom-variant dark (&:is(.dark *));
+/* Light-only app. Neutralised rather than deleted: removing this line would
+   restore Tailwind's built-in prefers-color-scheme `dark` variant, and any
+   stray `dark:` utility would then fire for users on OS dark mode. */
+@custom-variant dark (&:where(.__never__ *));
 
+/* ─────────────────────────────────────────────────────────────────────
+   Light theme — single source of truth for every colour in the app.
+   Mirrored in src/lib/theme.ts for the places that need real hex values
+   (SVG markers built as strings, Recharts props). Keep the two in sync.
+
+   The dark layer was removed deliberately — `npx shadcn add` will try to
+   re-emit `dark:` utilities and the tokens deleted below; don't let it.
+
+   Paper is warm (hue ~90), ink is cool (hue ~255). Pure grey both sides
+   reads as a wireframe.
+   ───────────────────────────────────────────────────────────────────── */
 :root {
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
-  --chart-1: oklch(0.809 0.105 251.813);
-  --chart-2: oklch(0.623 0.214 259.815);
-  --chart-3: oklch(0.546 0.245 262.881);
-  --chart-4: oklch(0.488 0.243 264.376);
-  --chart-5: oklch(0.424 0.199 265.638);
+  /* ── Surfaces ── */
+  --app-bg: #f6f5f2;
+  --app-panel: #eae8e3;
+  --app-surface: #fbfaf8;
+  --app-card: #ffffff;
+  --app-card-selected: #f1f3f8;
+  --app-card-hover: #f9f8f6;
+
+  /* ── Borders (names inherited; -subtle is the strongest) ── */
+  --app-border-dim: #f0eeea;
+  --app-border-mid: #ebe9e4;
+  --app-border: #e4e2dc;
+  --app-border-navbar: #ded9d1;
+  --app-border-subtle: #d5d1c9;
+  --app-track: #e6e4df;
+
+  /* ── Text — 6 levels; ghost/dim are aliases (they can't clear AA on paper) ── */
+  --app-text-heading: #16181d;
+  --app-text-primary: #1e2126;
+  --app-text-body: #262a31;
+  --app-text-body-dim: #3a4048;
+  --app-text-secondary: #5a6371;
+  --app-text-muted: #6b7280;
+  --app-text-ghost: var(--app-text-muted);
+  --app-text-dim: var(--app-text-muted);
+
+  /* ── The one accent ── */
+  --app-accent: #3f62a8;
+  --app-accent-hover: #2f4d8a;
+  --app-accent-soft: #eaeef7;
+  --app-accent-border: #c3d0e8;
+  --app-accent-ring: rgba(63, 98, 168, 0.3);
+  --app-accent-blue: var(--app-accent);
+
+  /* ── Market direction — hue is the datum here ── */
+  --app-up: #1f7357;
+  --app-up-soft: #e8f2ed;
+  --app-up-border: #b8d6c8;
+  --app-down: #a83a37;
+  --app-down-soft: #f8ebea;
+  --app-down-border: #e3c2c0;
+  --app-flat: var(--app-text-muted);
+  --app-flash-up: #eaf4ef;
+
+  /* ── Severity — one sequential ramp, all AA on white ── */
+  --app-sev-1: #6b7280;
+  --app-sev-2: #8a6a20;
+  --app-sev-3: #9a4f26;
+  --app-sev-4: #99332f;
+
+  /* ── Chart chrome ── */
+  --app-chart-grid: #ece9e4;
+  --app-chart-axis: #d8d5ce;
+  --app-chart-tick: #6b7280;
+  --app-chart-ref: #c9c5bd;
+  --app-chart-volume: #e9e6e0;
+  --app-chart-fit: #8a6a20;
+  --app-chart-tooltip-bg: #ffffff;
+  --app-chart-tooltip-border: #dcd9d2;
+  --app-chart-tooltip-label: #6b7280;
+  --app-chart-tooltip-item: #1e2126;
+
+  /* ── Markers / overlays ── */
+  --app-marker-plate: rgba(255, 255, 255, 0.93);
+  --app-overlay-scrim: rgba(255, 255, 255, 0.82);
+  --app-popup-shadow: 0 6px 24px rgba(28, 31, 36, 0.18);
+  --app-hero-scrim-from: rgba(255, 255, 255, 0.15);
+  --app-hero-scrim-mid: rgba(255, 255, 255, 0.9);
+  --app-hero-scrim-to: var(--app-bg);
+  --app-scrollbar-thumb: #d5d1c9;
+  --app-scrollbar-thumb-hover: #bcb7ad;
+
+  /* ── shadcn tokens, derived so there is only one neutral system ── */
+  --background: var(--app-bg);
+  --foreground: var(--app-text-primary);
+  --card: var(--app-card);
+  --card-foreground: var(--app-text-primary);
+  --muted: var(--app-surface);
+  --muted-foreground: var(--app-text-muted);
+  --primary: var(--app-accent);
+  --primary-foreground: #ffffff;
+  --destructive: var(--app-down);
+  --border: var(--app-border);
+  --input: var(--app-border-subtle);
+  --ring: var(--app-accent);
   --radius: 0.625rem;
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.205 0 0);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
-
-  /* App-specific dark palette */
-  --app-bg: #0f0f13;
-  --app-surface: #13131c;
-  --app-panel: #0d0d14;
-  --app-card: #16161f;
-  --app-card-selected: #1e1e2e;
-  --app-border: #1e1e2a;
-  --app-border-mid: #1a1a26;
-  --app-border-subtle: #2a2a3a;
-  --app-border-dim: #18182a;
-  --app-border-navbar: #222230;
-  --app-text-primary: #e0e0e0;
-  --app-text-heading: #e8e8f0;
-  --app-text-body: #d8d8e8;
-  --app-text-body-dim: #c8c8d8;
-  --app-text-secondary: #888899;
-  --app-text-muted: #55556a;
-  --app-text-ghost: #44445a;
-  --app-text-dim: #33334a;
-  --app-accent-blue: #7c9ef8;
-  --app-accent-red: #e05252;
-  --app-accent-green: #52c8a0;
-  --app-accent-orange: #ff6644;
-  --app-accent-purple: #7c6ef8;
-  --app-accent-cyan: #4fc3f7;
-}
-
-.dark {
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
-  --chart-1: oklch(0.809 0.105 251.813);
-  --chart-2: oklch(0.623 0.214 259.815);
-  --chart-3: oklch(0.546 0.245 262.881);
-  --chart-4: oklch(0.488 0.243 264.376);
-  --chart-5: oklch(0.424 0.199 265.638);
-  --sidebar: oklch(0.205 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.269 0 0);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
 }
 
 @theme inline {
   --font-sans: "Inter Variable", sans-serif;
-  --color-sidebar-ring: var(--sidebar-ring);
-  --color-sidebar-border: var(--sidebar-border);
-  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-  --color-sidebar-accent: var(--sidebar-accent);
-  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
-  --color-sidebar-primary: var(--sidebar-primary);
-  --color-sidebar-foreground: var(--sidebar-foreground);
-  --color-sidebar: var(--sidebar);
-  --color-chart-5: var(--chart-5);
-  --color-chart-4: var(--chart-4);
-  --color-chart-3: var(--chart-3);
-  --color-chart-2: var(--chart-2);
-  --color-chart-1: var(--chart-1);
   --color-ring: var(--ring);
   --color-input: var(--input);
   --color-border: var(--border);
   --color-destructive: var(--destructive);
-  --color-accent-foreground: var(--accent-foreground);
-  --color-accent: var(--accent);
   --color-muted-foreground: var(--muted-foreground);
   --color-muted: var(--muted);
-  --color-secondary-foreground: var(--secondary-foreground);
-  --color-secondary: var(--secondary);
   --color-primary-foreground: var(--primary-foreground);
   --color-primary: var(--primary);
-  --color-popover-foreground: var(--popover-foreground);
-  --color-popover: var(--popover);
   --color-card-foreground: var(--card-foreground);
   --color-card: var(--card);
   --color-foreground: var(--foreground);
@@ -150,11 +139,13 @@
   --color-app-panel: var(--app-panel);
   --color-app-card: var(--app-card);
   --color-app-card-selected: var(--app-card-selected);
+  --color-app-card-hover: var(--app-card-hover);
   --color-app-border: var(--app-border);
   --color-app-border-mid: var(--app-border-mid);
   --color-app-border-subtle: var(--app-border-subtle);
   --color-app-border-dim: var(--app-border-dim);
   --color-app-border-navbar: var(--app-border-navbar);
+  --color-app-track: var(--app-track);
   --color-app-text-primary: var(--app-text-primary);
   --color-app-text-heading: var(--app-text-heading);
   --color-app-text-body: var(--app-text-body);
@@ -163,12 +154,22 @@
   --color-app-text-muted: var(--app-text-muted);
   --color-app-text-ghost: var(--app-text-ghost);
   --color-app-text-dim: var(--app-text-dim);
+  --color-app-accent: var(--app-accent);
+  --color-app-accent-hover: var(--app-accent-hover);
+  --color-app-accent-soft: var(--app-accent-soft);
+  --color-app-accent-border: var(--app-accent-border);
   --color-app-accent-blue: var(--app-accent-blue);
-  --color-app-accent-red: var(--app-accent-red);
-  --color-app-accent-green: var(--app-accent-green);
-  --color-app-accent-orange: var(--app-accent-orange);
-  --color-app-accent-purple: var(--app-accent-purple);
-  --color-app-accent-cyan: var(--app-accent-cyan);
+  --color-app-up: var(--app-up);
+  --color-app-up-soft: var(--app-up-soft);
+  --color-app-up-border: var(--app-up-border);
+  --color-app-down: var(--app-down);
+  --color-app-down-soft: var(--app-down-soft);
+  --color-app-down-border: var(--app-down-border);
+  --color-app-flat: var(--app-flat);
+  --color-app-sev-1: var(--app-sev-1);
+  --color-app-sev-2: var(--app-sev-2);
+  --color-app-sev-3: var(--app-sev-3);
+  --color-app-sev-4: var(--app-sev-4);
 }
 
 @layer base {
@@ -263,17 +264,19 @@ button {
   border: 1px solid;
   letter-spacing: 0.01em;
 }
+/* Category identity is carried by the shape glyph, not by a tinted field —
+   tabs and badges stay neutral so the feed reads as ink on paper. */
 .cat-tab-active {
   font-weight: 600;
-  color: var(--cat-color);
-  background: color-mix(in srgb, var(--cat-color) 13%, transparent);
-  border-color: color-mix(in srgb, var(--cat-color) 33%, transparent);
+  color: var(--app-accent);
+  background: var(--app-accent-soft);
+  border-color: var(--app-accent-border);
 }
 .cat-tab-inactive {
   font-weight: 400;
-  color: color-mix(in srgb, var(--cat-color) 73%, transparent);
+  color: var(--app-text-muted);
   background: transparent;
-  border-color: color-mix(in srgb, var(--cat-color) 13%, transparent);
+  border-color: var(--app-border);
 }
 
 /* Category badge (inline pill with icon + label) */
@@ -282,8 +285,8 @@ button {
   align-items: center;
   gap: 4px;
   border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--cat-color) 33%, transparent);
-  background: color-mix(in srgb, var(--cat-color) 13%, transparent);
+  border: 1px solid var(--app-border);
+  background: transparent;
 }
 .cat-badge-normal {
   padding: 0.14rem 0.5rem;
@@ -299,24 +302,29 @@ button {
   font-weight: 600;
   letter-spacing: 0.03em;
   text-transform: uppercase;
-  color: var(--cat-color);
+  color: var(--app-text-secondary);
 }
 
-/* Category legend (about page) */
+/* Category legend (about page) — the one place the colour mapping IS the
+   content, so the dot keeps --cat-color. */
 .cat-legend-dot {
   background-color: var(--cat-color);
 }
 .cat-legend-label {
-  color: var(--cat-color);
+  color: var(--app-text-secondary);
 }
 
-/* Event card (left border uses category color) */
+/* Event card — the 3px gutter is kept so nothing reflows on select; only the
+   selected card fills it, which is the anchor selection previously lacked. */
 .event-card {
   padding: 0.75rem 1rem;
-  border-bottom: 1px solid var(--app-border-subtle);
-  border-left: 3px solid var(--cat-color, #888);
+  border-bottom: 1px solid var(--app-border);
+  border-left: 3px solid transparent;
   cursor: pointer;
   transition: background 0.15s;
+}
+.event-card-selected {
+  border-left-color: var(--app-accent);
 }
 
 /* Sub-category tag */
@@ -324,8 +332,9 @@ button {
   font-size: 0.65rem;
   padding: 0.1rem 0.4rem;
   border-radius: 999px;
-  background: var(--app-border-subtle);
-  color: #aaa;
+  background: var(--app-surface);
+  border: 1px solid var(--app-border);
+  color: var(--app-text-secondary);
   font-weight: 500;
 }
 
@@ -337,9 +346,9 @@ button {
 }
 .qf-btn-active {
   font-weight: 600;
-  background: color-mix(in srgb, var(--app-accent-blue) 10%, transparent);
-  border-color: color-mix(in srgb, var(--app-accent-blue) 27%, transparent);
-  color: var(--app-accent-blue);
+  background: var(--app-accent-soft);
+  border-color: var(--app-accent-border);
+  color: var(--app-accent);
 }
 .qf-btn-inactive {
   font-weight: 400;
@@ -358,13 +367,13 @@ button {
 .overlay-btn-active {
   font-weight: 600;
   color: var(--overlay-color);
-  background: color-mix(in srgb, var(--overlay-color) 13%, transparent);
-  border-color: color-mix(in srgb, var(--overlay-color) 40%, transparent);
+  background: var(--app-marker-plate);
+  border-color: color-mix(in srgb, var(--overlay-color) 55%, transparent);
 }
 .overlay-btn-inactive {
   font-weight: 400;
-  color: var(--app-text-ghost);
-  background: #0d0d1488;
+  color: var(--app-text-secondary);
+  background: var(--app-overlay-scrim);
   border-color: var(--app-border-subtle);
 }
 
@@ -372,13 +381,13 @@ button {
 
 .intensity-bar {
   border-radius: 999px;
-  background: #222233;
+  background: var(--app-track);
   overflow: hidden;
 }
 .intensity-bar-fill {
   display: block;
   height: 100%;
-  background: var(--intensity-color, var(--app-accent-green));
+  background: var(--intensity-color, var(--app-sev-1));
 }
 
 /* ── Price ticker ─────────────────────────────────────────────────── */
@@ -392,7 +401,7 @@ button {
   gap: 0.5rem;
 }
 .price-row-flash {
-  background: #1e2a1e44;
+  background: var(--app-flash-up);
 }
 .price-tab {
   font-size: 0.68rem;
@@ -400,14 +409,14 @@ button {
 }
 .price-tab-active {
   font-weight: 600;
-  background: color-mix(in srgb, var(--app-accent-blue) 10%, transparent);
-  border-color: color-mix(in srgb, var(--app-accent-blue) 33%, transparent);
-  color: var(--app-accent-blue);
+  background: var(--app-accent-soft);
+  border-color: var(--app-accent-border);
+  color: var(--app-accent);
 }
 .price-tab-inactive {
   font-weight: 400;
   background: transparent;
-  color: var(--app-text-ghost);
+  color: var(--app-text-muted);
 }
 
 /* ── Subscribe popup ──────────────────────────────────────────────── */
@@ -415,12 +424,12 @@ button {
 .subscribe-popup {
   position: fixed;
   z-index: 9999;
-  background: #1a1a22;
-  border: 1px solid #2a2a35;
+  background: var(--app-card);
+  border: 1px solid var(--app-border-subtle);
   border-radius: 8px;
   padding: 1rem;
   width: 260px;
-  box-shadow: 0 8px 32px #00000099;
+  box-shadow: var(--app-popup-shadow);
 }
 .subscribe-trigger {
   background: transparent;
@@ -434,9 +443,9 @@ button {
   transition: color 0.12s, background 0.12s, border-color 0.12s;
 }
 .subscribe-trigger-open {
-  background: color-mix(in srgb, var(--app-accent-red) 13%, transparent);
-  border-color: color-mix(in srgb, var(--app-accent-red) 27%, transparent);
-  color: var(--app-accent-red);
+  background: var(--app-accent-soft);
+  border-color: var(--app-accent-border);
+  color: var(--app-accent);
 }
 .subscribe-trigger-closed {
   color: var(--app-text-muted);
@@ -460,8 +469,8 @@ button {
   -webkit-tap-highlight-color: transparent;
 }
 .mobile-nav-btn-active {
-  border-top-color: var(--app-accent-blue);
-  color: var(--app-accent-blue);
+  border-top-color: var(--app-accent);
+  color: var(--app-accent);
   font-weight: 600;
 }
 .mobile-nav-btn-inactive {
@@ -479,7 +488,7 @@ button {
   background: none;
   border: none;
   border-top: 2px solid transparent;
-  color: var(--app-text-ghost);
+  color: var(--app-text-muted);
   font-size: 0.7rem;
   font-weight: 400;
   text-decoration: none;
@@ -509,7 +518,12 @@ button {
   inset: 0;
 }
 .nl-hero-overlay-gradient {
-  background: linear-gradient(to bottom, rgba(13, 13, 20, 0.3) 0%, rgba(13, 13, 20, 0.92) 70%, #0d0d14 100%);
+  background: linear-gradient(
+    to bottom,
+    var(--app-hero-scrim-from) 0%,
+    var(--app-hero-scrim-mid) 70%,
+    var(--app-hero-scrim-to) 100%
+  );
 }
 
 /* ── Newsletter list item ─────────────────────────────────────────── */
@@ -526,7 +540,7 @@ button {
   transition: background 0.12s;
 }
 .nl-list-btn:hover {
-  background: var(--app-card);
+  background: var(--app-card-hover);
 }
 
 /* ── Simple pages (confirm / unsubscribe) ─────────────────────────── */
@@ -547,9 +561,9 @@ button {
 }
 .simple-page-link-primary {
   display: inline-block;
-  background: color-mix(in srgb, var(--app-accent-blue) 13%, transparent);
-  border: 1px solid color-mix(in srgb, var(--app-accent-blue) 27%, transparent);
-  color: var(--app-accent-blue);
+  background: var(--app-accent-soft);
+  border: 1px solid var(--app-accent-border);
+  color: var(--app-accent);
   border-radius: 6px;
   padding: 0.5rem 1.25rem;
   font-size: 0.85rem;
@@ -599,9 +613,9 @@ button {
   font-weight: 600;
   padding: 0.35rem 0.85rem;
   border-radius: 6px;
-  border: 1px solid color-mix(in srgb, var(--app-accent-blue) 27%, transparent);
-  background: color-mix(in srgb, var(--app-accent-blue) 10%, transparent);
-  color: var(--app-accent-blue);
+  border: 1px solid var(--app-accent-border);
+  background: var(--app-accent-soft);
+  color: var(--app-accent);
   cursor: pointer;
 }
 
@@ -629,7 +643,7 @@ button {
   list-style: disc;
 }
 .md-a {
-  color: var(--app-accent-blue);
+  color: var(--app-accent);
 }
 .md-strong {
   color: var(--app-text-body-dim);
@@ -638,7 +652,7 @@ button {
 /* ── Newsletter Markdown body ─────────────────────────────────────── */
 .article-body {
   font-size: 0.88rem;
-  color: #c0c0d0;
+  color: var(--app-text-body);
   line-height: 1.75;
 }
 .article-body p {
@@ -647,7 +661,7 @@ button {
 .article-body h1,
 .article-body h2,
 .article-body h3 {
-  color: #e8e8f0;
+  color: var(--app-text-heading);
   font-weight: 700;
   margin: 1.4em 0 0.5em;
   line-height: 1.3;
@@ -662,11 +676,11 @@ button {
   font-size: 0.92rem;
 }
 .article-body strong {
-  color: #e0e0f0;
+  color: var(--app-text-heading);
   font-weight: 600;
 }
 .article-body em {
-  color: #a0a0c0;
+  color: var(--app-text-body-dim);
 }
 .article-body ul,
 .article-body ol {
@@ -684,37 +698,38 @@ button {
 }
 .article-body hr {
   border: none;
-  border-top: 1px solid #2a2a35;
+  border-top: 1px solid var(--app-border);
   margin: 1.25em 0;
 }
 .article-body a {
-  color: #7c9ef8;
+  color: var(--app-accent);
   text-decoration: none;
 }
 .article-body a:hover {
   text-decoration: underline;
 }
 .article-body blockquote {
-  border-left: 3px solid #2a2a3a;
+  border-left: 3px solid var(--app-border-subtle);
   margin: 0 0 1em 0;
   padding: 0.25em 0 0.25em 1em;
-  color: #888899;
+  color: var(--app-text-secondary);
 }
 .article-body code {
-  background: #1a1a26;
+  background: var(--app-surface);
+  border: 1px solid var(--app-border);
   padding: 0.1em 0.35em;
   border-radius: 3px;
   font-size: 0.85em;
-  color: #7c9ef8;
+  color: var(--app-accent);
 }
 
-/* ── Leaflet popup — dark theme ───────────────────────────────────── */
+/* ── Leaflet popup ────────────────────────────────────────────────── */
 .leaflet-popup-content-wrapper {
   background: transparent !important;
   border: none !important;
   border-radius: 6px !important;
   padding: 0 !important;
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.72) !important;
+  box-shadow: var(--app-popup-shadow) !important;
   overflow: hidden;
 }
 
@@ -736,13 +751,13 @@ button {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: #2a2a3a;
+  background: var(--app-scrollbar-thumb);
   border-radius: 3px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #3a3a4e;
+  background: var(--app-scrollbar-thumb-hover);
 }
 * {
   scrollbar-width: thin;
-  scrollbar-color: #2a2a3a transparent;
+  scrollbar-color: var(--app-scrollbar-thumb) transparent;
 }

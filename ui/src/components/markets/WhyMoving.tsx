@@ -6,9 +6,10 @@ import { categoryColor } from "@/components/category"
 import { categoryLabel } from "../../i18n/categories"
 import { pressureSummary } from "../../lib/pressure"
 import type { EventSummary } from "../../types"
+import { DOWN, UP } from "@/lib/theme"
 
-const POS = "#52c8a0"
-const NEG = "#e05252"
+const POS = UP
+const NEG = DOWN
 
 interface WhyMovingProps {
   symbol: string

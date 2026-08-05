@@ -9,6 +9,7 @@ import { subCategoryLabel } from "../../i18n/categories"
 import type { EventSummary, Article } from "../../types"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
+import { DOWN, DOWN_BORDER, DOWN_SOFT, UP, UP_BORDER, UP_SOFT } from "@/lib/theme"
 
 interface EventCardProps {
   event: EventSummary
@@ -48,7 +49,10 @@ export default function EventCard({ event, selected, onSelect, onTopicClick, onS
   return (
     <div
       onClick={() => onSelect(event.id)}
-      className={cn("event-card", selected ? "bg-app-card-selected" : "bg-app-card")}
+      className={cn(
+        "event-card",
+        selected ? "event-card-selected bg-app-card-selected" : "bg-app-card",
+      )}
       style={{ "--cat-color": color } as React.CSSProperties}
     >
       <div className="mb-[0.35rem] flex items-center justify-between">
@@ -91,15 +95,15 @@ export default function EventCard({ event, selected, onSelect, onTopicClick, onS
               className={cn(
                 "rounded-full border px-[0.45rem] py-[0.1rem] text-[0.68rem] leading-[1.4] transition-colors duration-100",
                 activeTopic === slug
-                  ? "border-[#7c9ef8] bg-[#1e2540] text-[#7c9ef8]"
-                  : "border-[#2a2a44] bg-[#1a1a2e] text-[#8888aa] hover:border-[#7c9ef8] hover:text-[#7c9ef8]",
+                  ? "border-app-accent-border bg-app-accent-soft text-app-accent"
+                  : "border-app-border bg-app-surface text-app-text-secondary hover:border-app-accent-border hover:text-app-accent",
               )}
             >
               {slug}
             </button>
           ))}
           {event.topic_slugs.length > 3 && (
-            <span className="rounded-full border border-[#2a2a44] px-[0.45rem] py-[0.1rem] text-[0.68rem] leading-[1.4] text-[#666677]">
+            <span className="rounded-full border border-app-border px-[0.45rem] py-[0.1rem] text-[0.68rem] leading-[1.4] text-app-text-muted">
               +{event.topic_slugs.length - 3}
             </span>
           )}
@@ -130,9 +134,9 @@ export default function EventCard({ event, selected, onSelect, onTopicClick, onS
                     onSymbolClick && "cursor-pointer",
                   )}
                   style={{
-                    color: positive ? "#52c8a0" : "#e05252",
-                    borderColor: positive ? "#2a4a3e" : "#4a2a2e",
-                    background: positive ? "#16241e" : "#241616",
+                    color: positive ? UP : DOWN,
+                    borderColor: positive ? UP_BORDER : DOWN_BORDER,
+                    background: positive ? UP_SOFT : DOWN_SOFT,
                   }}
                 >
                   {ind.symbol} {positive ? "+" : ""}{ind.weight.toFixed(2)}
