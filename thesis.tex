@@ -1,0 +1,982 @@
+\documentclass[11pt]{article}
+
+% ---------------------------------------------------------------------------
+% Packages
+% ---------------------------------------------------------------------------
+\usepackage[margin=1in]{geometry}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{hyperref}
+\usepackage{titlesec}
+\usepackage{parskip}
+\usepackage{caption}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue!50!black,
+    urlcolor=blue!50!black,
+    citecolor=blue!50!black,
+    pdftitle={News Event-Fused Market Forecasting},
+    pdfauthor={Jameel Hamdan}
+}
+
+\lstset{
+    basicstyle=\ttfamily\small,
+    breaklines=true,
+    columns=fullflexible,
+    frame=single,
+    backgroundcolor=\color{gray!8},
+    xleftmargin=0.5em,
+    xrightmargin=0.5em
+}
+
+\newcommand{\code}[1]{\texttt{#1}}
+
+\title{\Large News Event-Fused Market Forecasting: A Real-Time Pipeline for\\
+Geolocated News Event Extraction and Financial Indicator Prediction}
+\author{}
+\date{}
+
+\begin{document}
+
+\maketitle
+
+\begin{center}
+\textbf{Repository:} \url{https://github.com/jameelhamdan/event-horizon}
+\end{center}
+
+\vspace{1em}
+\hrule
+\vspace{1em}
+
+% ---------------------------------------------------------------------------
+\begin{abstract}
+Financial markets respond continuously to a stream of unstructured, multi-lingual,
+geographically dispersed news. This thesis presents the design, implementation, and honest
+evaluation of an end-to-end system that ingests real-time news from heterogeneous sources,
+extracts and \textbf{geolocates} discrete events using a hybrid pipeline of specialised local
+models and a large-language-model (LLM), links those events to a configurable panel of market
+indicators, and produces calibrated \textbf{directional and magnitude forecasts} over short
+horizons (1 and 5 trading days).
+
+The central methodological commitment is \textbf{leakage-free supervised learning}: the
+event\,$\to$\,indicator association --- produced by a deterministic rule router --- is treated
+strictly as an \emph{input feature} (a hypothesis) while the supervised label is the
+\emph{realized} price return between two observed price nodes. A walk-forward backtest with
+three ablation arms (na\"ive persistence, price-only, price + rule-routed events) quantifies
+whether news events add predictive value over price history alone. Run against the production
+corpus, the price + rule-routed-events model did not beat its baselines: return MAE was 6.99\%
+worse than always predicting zero return, and the router's top-3 symbol picks landed on the
+actually-affected symbol at almost exactly the random-baseline rate. This is reported plainly as a genuine
+negative result, consistent with the near-random-walk behaviour of liquid daily markets --- the
+contribution is the leakage-disciplined methodology and reproducible ablation framework, not a
+trading edge. Alongside the forecasting layer, the system delivers a live geospatial event map,
+automatic topic discovery, and a daily generated news briefing, demonstrating that a single
+ingestion-and-understanding pipeline can serve both situational-awareness and
+quantitative-forecasting use cases.
+
+A secondary engineering contribution is a \textbf{provider-agnostic LLM orchestration layer}
+with per-task routing, automatic fallback across self-hosted and hosted providers, and a daily
+discovery service that probes and caches currently-available free models --- addressing the
+operational reality that hosted LLM availability and rate limits fluctuate continuously. A
+related engineering principle is a deliberately \textbf{narrow LLM scope}: sentiment,
+translation, topic tagging, event routing, and the high-volume backfill classification path
+(category by zero-shot NLI, geo by NER, severity by rules) all run on small specialised local
+models, and the LLM is reserved for low-volume live-traffic analysis and free-form prose (topic
+enrichment, newsletter) --- reducing both cost and latency without a perceptible quality
+regression, on commodity CPU-only hardware.
+\end{abstract}
+
+\vspace{1em}
+\hrule
+
+\tableofcontents
+
+\newpage
+
+% ---------------------------------------------------------------------------
+\section{Introduction}
+
+\subsection{Motivation}
+
+News precedes, accompanies, and explains market movement, yet the link between the two is
+buried in unstructured text spread across thousands of sources in many languages. Two distinct
+audiences want to traverse that link in opposite directions: analysts and the public want a
+\textbf{situational picture} (``what is happening, where''), while quantitative practitioners
+want a \textbf{predictive picture} (``what will move, and which way''). This thesis argues that
+both can be served by one pipeline whose intermediate representation --- a stream of typed,
+geolocated, topic-tagged \textbf{events} --- is useful in its own right and is also a natural
+feature source for forecasting.
+
+\subsection{Problem statement}
+
+Given a continuous feed of news items, the system must (i) extract discrete events with a
+category, location, sentiment, and topical tags; (ii) associate each event with the market
+indicators it plausibly affects and in which direction; and (iii) forecast, in a strictly
+leakage-free manner, the short-horizon direction and magnitude of those indicators. The
+forecasting claim must be evaluated honestly against baselines, acknowledging that public news
+is lagged and largely priced-in.
+
+\subsection{Contributions}
+
+\begin{enumerate}
+  \item An \textbf{end-to-end real-time pipeline} from multi-source ingestion to geolocated
+    event extraction, served as a live map and an event API.
+  \item An \textbf{event-fused forecasting layer} that cleanly separates the
+    event\,$\to$\,indicator \emph{feature} (produced by a deterministic rule router) from the
+    realized-return \emph{label}, trained per horizon with calibrated LightGBM models and
+    validated by a leakage-checked walk-forward backtest with three ablation arms.
+  \item A \textbf{provider-agnostic LLM orchestration layer} with per-role routing,
+    cross-provider fallback, and daily dynamic discovery of available free models --- paired
+    with a deliberately \textbf{narrow LLM scope}: sentiment, translation, topic tagging, event
+    routing, and the high-volume backfill classification path run on specialised local models,
+    leaving the LLM responsible only for low-volume live-traffic analysis and free-form prose.
+  \item An \textbf{honest empirical study} reporting near-baseline predictive performance,
+    framed as a research-grade signal rather than alpha.
+\end{enumerate}
+
+\subsection{Scope}
+
+The system is explicitly \emph{not} a trading system. It predicts direction and volatility of a
+small indicator panel as a supervised-learning exercise; no order execution, position sizing, or
+transaction-cost modelling is performed.
+
+% ---------------------------------------------------------------------------
+\section{Background and Related Work}
+
+The work sits at the intersection of three research areas:
+
+\begin{itemize}
+  \item \textbf{Event extraction and enrichment} from news, traditionally addressed with a mix
+    of sequence-labelling and classification models. This work runs category/sub-category
+    classification, event severity rating, and geo naming on purpose-built local models
+    (zero-shot NLI, prototype embeddings, NER, rules) for the high-volume backfill path,
+    reserving the LLM for low-volume live traffic --- a case study in matching model capacity to
+    task complexity rather than defaulting to the largest available model for every sub-task.
+  \item \textbf{Geoparsing}, the resolution of place mentions to coordinates, here handled by
+    pretrained NER over a gazetteer (with demonym/country fallbacks) on the on-prem path, or the
+    LLM's named-location output on the live path --- both with gazetteer-assisted coordinate
+    resolution.
+  \item \textbf{News-driven financial prediction}, a long literature relating textual sentiment
+    and event signals to asset returns, with the persistent finding that public-news signals are
+    weak, lagged, and partially priced-in. This motivates the thesis's baseline-first evaluation
+    stance.
+\end{itemize}
+
+The system's novelty is integrative rather than algorithmic: it operationalises these strands in
+a single, deployable, multilingual pipeline whose event representation is shared between a
+geospatial product and a leakage-disciplined forecasting study.
+
+% ---------------------------------------------------------------------------
+\section{System Overview}
+
+The system is a two-tier application: a Python backend (Django 6 + Django REST Framework) with a
+document store (MongoDB) and an in-memory broker (Redis), and a single-page React 19 / Vite
+frontend rendering a Leaflet map and a markets dashboard. Asynchronous work is executed by a task
+queue (Celery) split across six queues by workload: a \emph{light} I/O queue (fetch, stream
+collectors, stage dispatch), four \emph{heavy} NLP queues partitioned by model footprint --- live
+analysis, backfill, refine, and embedding each isolated so live traffic can never queue behind a
+multi-year reprocess --- and a \emph{bulk} queue for long one-shot jobs such as price backfills
+and model training, scheduled by a cron daemon.
+
+\begin{lstlisting}
+Sources -> Ingestion -> NLP understanding -> Event aggregation -> Topic tagging
+                                                   |
+                                                   +-> Event->indicator routing -> Forecasting
+                                                   +-> Live map / API / daily briefing
+\end{lstlisting}
+
+The pipeline is fully automated through scheduled tasks; each stage records its status on the
+record it processes, allowing partial reprocessing and health monitoring.
+
+% ---------------------------------------------------------------------------
+\section{Data Ingestion}
+
+News is collected from RSS/Atom feeds via a feed parser. Ingested items are normalised into a
+common article record, filtered by a minimum word count, and deduplicated by a Jaccard
+similarity on titles within a rolling window to suppress near-duplicate syndicated copies.
+Article identifiers are stored as string UUIDs. Ingestion runs on the light queue at a short
+cadence; downstream NLP is dispatched in a fan-out pattern so a slow stage never blocks
+collection.
+
+% ---------------------------------------------------------------------------
+\section{The Natural-Language Understanding Pipeline}
+
+Each article is enriched by a hybrid pipeline that deliberately splits language understanding
+across several specialised local models and --- for live traffic only --- a single LLM call,
+each matched to the complexity of its sub-task. Classification runs on \textbf{two disjoint
+paths} chosen by recency, so identical output fields are produced either way:
+
+\begin{itemize}
+  \item \textbf{Category, sub-category, geolocation (country/city), and event intensity
+    (severity/newsworthiness)} are produced by whichever path an article falls into. The
+    overwhelming majority of throughput --- all historical/backfill volume, plus any live
+    article not reached in time --- is classified \textbf{entirely on-prem, with no LLM call}:
+    top-level category by zero-shot natural-language-inference \emph{entailment} (an ensemble of
+    purpose-built zero-shot classifiers asking ``what is this story \emph{about}'', rather than
+    topical word-overlap), corrected by post-hoc evidence gates; sub-category by nearest
+    prototype cosine \emph{within} the chosen category (so a sub prototype can never drag in the
+    wrong parent); geolocation by pretrained NER over a gazetteer with demonym and country-name
+    fallbacks; and intensity by lexical severity rules. A confidence threshold escalates only
+    genuinely ambiguous rows to a second-opinion refine judge. This path is cheap,
+    deterministic, and unconstrained by external rate limits, which is what makes a multi-year
+    backfill of the corpus feasible. Only \textbf{live traffic} --- a low-volume trickle that
+    comfortably fits free-tier limits and where marginal quality is worth most --- is instead
+    sent through a single batched LLM analysis call producing the same fields plus an
+    abstractive English summary; code-fence stripping and robust JSON parsing are applied to
+    every response, and the batch is idempotent under provider failure (each item independently
+    falls back to a neutral default).
+  \item \textbf{General sentiment} is scored locally by a lexicon-based (VADER) analyser:
+    sentiment polarity does not require the reasoning capacity of an LLM, and a rule-based scorer
+    is deterministic, auditable, and effectively free to run at scale.
+  \item \textbf{Arabic translation} is generated by a dedicated local sequence-to-sequence
+    translation model (MarianMT) from the English title/summary (extractive on the on-prem path,
+    abstractive on the live LLM path), rather than asking an LLM to produce both languages
+    directly --- translation is itself a narrow, well-studied task better served by a model
+    trained specifically for it than by prompting a general-purpose LLM.
+  \item \textbf{Financial sentiment} is scored by a dedicated \textbf{FinBERT} model and retained
+    as a separate numeric feature for forecasting, because a calibrated finance-domain sentiment
+    score is more reliable than either the LLM or the general VADER score for this quantitative
+    feature.
+  \item \textbf{Importance scoring} (1--10) gates the pipeline: low-scoring articles are skipped
+    before the expensive analysis stage and pruned after a grace period, conserving compute and
+    LLM quota.
+\end{itemize}
+
+This division reflects a deliberate cost/quality trade-off. Classification, geo naming, and
+severity rating --- once thought to need an LLM --- are met on the high-volume path by
+purpose-built local models (zero-shot NLI, prototype embeddings, NER, rules) that match the
+task's shape without a network call, while narrow sub-tasks (general sentiment, translation,
+financial sentiment) have always run locally. The LLM is now reserved for the two places
+open-ended generation genuinely pays off: the live-traffic analysis call and free-form prose
+(topic enrichment, the daily newsletter). The practical effect is that the pipeline's
+highest-frequency classification calls no longer depend on external provider rate limits at all
+--- the precondition for backfilling and continuously re-classifying a multi-year corpus --- with
+category accuracy on a labelled benchmark rising from the single generic-NLI baseline to the
+ensembled on-prem judge.
+
+% ---------------------------------------------------------------------------
+\section{Event Aggregation and Geolocation}
+
+Processed articles are aggregated into \textbf{events} by bucketing on \code{(city, country,
+category, day)} and then semantically sub-clustering within each bucket using
+sentence-transformer embeddings and a similarity threshold, so that distinct stories in the same
+place and category on the same day are not conflated. An event is upserted on the key
+\code{(location\_name, category, day)} and carries aggregate sentiment, member article
+identifiers, and the timestamp of its most recent article --- the latter being the strict
+temporal cut used downstream to prevent leakage. Geolocated events are the unit rendered on the
+map and consumed by the forecasting feature builder.
+
+% ---------------------------------------------------------------------------
+\section{Topic Discovery and Tagging}
+
+A topic layer gives events a higher-level, curated semantics. Candidate topics are sourced from
+the Wikipedia \emph{Current events} portal subpages over a lookback window, deduplicated,
+merged, and enriched by an LLM (free-form description and keyword expansion --- a generative task
+retained on the LLM). New topics are also periodically auto-discovered from the event stream by
+an LLM pass over recent untagged event clusters.
+
+Event-to-topic \textbf{tagging}, by contrast, is the pipeline's highest-frequency event-level
+operation and does not require open-ended generation --- it is a semantic-similarity matching
+problem --- so it runs entirely on a local sentence-transformer embedding model (the same
+multilingual model used for article clustering): each event and each topic's
+name/description/keywords are embedded, and a topic is tagged when cosine similarity clears a
+threshold. A cheap keyword-overlap matcher acts as a fallback should the embedding model be
+unavailable. Topics carry a score and flags distinguishing those currently in the news cycle from
+those shown in the UI; the highest-signal topic tags (e.g.\ conflict, central-bank rates,
+inflation, energy cartels, bilateral-trade tensions) later serve as the \textbf{most curated
+feature} for forecasting.
+
+% ---------------------------------------------------------------------------
+\section{Event-to-Indicator Routing}
+
+Routing associates each event with a signed weight in $[-1, 1]$ per indicator on the panel,
+stored as \code{Event.affected\_indicators}. \textbf{This is the thesis's most important
+conceptual distinction: the routed weight is a feature (a hypothesis about influence), never the
+supervised label.}
+
+The router is a \textbf{deterministic rule router}: it computes the weight as a product of
+sub-category affinity, symbol affinity, country risk, and an asymmetric sentiment term, and
+intersects its output with the live panel so it can never emit an off-panel symbol. Being fully
+deterministic, it is reproducible by construction, incurs no LLM cost or latency, and keeps the
+routing feature free of non-determinism --- an application of the thesis's narrowed-LLM-scope
+principle (\S10): routing is a bounded matching problem, not an open-ended judgement task, so it
+does not warrant an LLM. (\code{services/forecasting/routing.py::route\_event\_to\_weighted\_symbols}.)
+
+\textbf{Calibration against realized returns, not hand-picked constants.} All three of the
+router's tunable factors --- \code{symbol\_affinity}, \code{sub\_category\_affinity}, and
+\code{country\_risk} --- can be fit from historical (event, forward-return) pairs instead of
+left as hand-guessed values, via a one-variable OLS-through-origin regression against realized
+forward returns, blended toward the hardcoded constant by an empirical-Bayes shrinkage weighted
+by sample size and bootstrap sign-stability
+(\code{services/forecasting/routing\_calibration.py::calibrate\_symbol\_affinity}/
+\code{calibrate\_sub\_category\_affinity}/\code{calibrate\_country\_risk}, run via
+\code{manage.py calibrate\_routing\_weights --target \{symbol,sub\_category,country\_risk,all\}}).
+The result only \emph{overrides} a hardcoded value where there is enough same-day-aggregated
+evidence to trust it (\code{MIN\_DAYS\_FLOOR}, \code{PRIOR\_STRENGTH\_DAYS} in the same module)
+--- a fresh checkout with no calibration artifact behaves identically to the hardcoded tables.
+
+\textbf{Sub-category-based routing narrows the nominated symbol set} for categories whose only
+region rule was previously a generic catch-all that fired identically for every event regardless
+of content (\code{'economic'} and \code{'political'} each had exactly one \code{region=''}
+\code{CATEGORY\_REGION\_RULES} entry) --- \code{CATEGORY\_SUBCAT\_RULES} (same module) checks
+sub-category first and, when matched, narrows the nomination (e.g.\ an
+\code{'economic'}/\code{'markets'} event routes to just \code{SPY} instead of the previous
+blanket 3-symbol default) instead of always nominating the full category default.
+
+Neither produces a statistically significant change in forecasting accuracy at a
+properly-powered sample size (\S12.2), though the calibration infrastructure itself is real and
+reusable, and the narrower routing is kept for being more defensible on its own terms even
+without a measured accuracy benefit.
+
+% ---------------------------------------------------------------------------
+\section{The Forecasting Model}
+
+\subsection{Targets and labels}
+
+The prediction panel is database-driven (indicators flagged for forecasting; the seeded default
+is Crude Oil, Gold, the S\&P 500 proxy, and EUR/USD --- Bitcoin is tracked and streamed but
+excluded from the forecast panel, see Appendix A) over horizons of \textbf{1 and 5 trading
+days}. The supervised label for $(symbol, t, h)$ is the realized return
+$\mathrm{close}_t \to \mathrm{close}_{t+h}$, taken from daily OHLC price bars backfilled from
+public market data.
+
+\subsection{Features}
+
+The feature builder emits one row per $(symbol, date)$ under a strict \textbf{as-of $t$} rule: no
+datum dated after $t$ may enter the row (events are cut on their latest-article timestamp, bars
+on their date). The full feature set as of this writing (\code{services/forecasting/features.py}):
+
+\begin{itemize}
+  \item \textbf{Price/technical} (\code{\_price\_features}): \code{ret\_1d}/\code{ret\_5d}/
+    \code{ret\_20d} (log-price momentum at three horizons), \code{vol\_20d} (realized
+    volatility), \code{mom\_sma20} (distance from the 20-day moving average), \code{rsi\_14},
+    \code{vol\_z} (20-day volume z-score).
+  \item \textbf{Cross-asset conditioning} (\code{\_macro\_features}, see below): VIX/US Dollar
+    Index/10Y Treasury yield level + 1-day return, each lagged one bar beyond the symbol's own
+    cutoff.
+  \item \textbf{Calendar} (\code{\_calendar\_features}): cyclical sin/cos day-of-week and
+    month-of-year encoding --- a pure function of the timestamp, so it cannot leak.
+  \item \textbf{Routed-event aggregates} (\code{\_event\_features}, windows of 1d/7d ---
+    \code{EVENT\_WINDOWS}): \code{evw\_sum\_\{w\}d} (signed routed-weight sum touching this
+    symbol), \code{evw\_cnt\_\{w\}d} (touch count), \code{evw\_maxabs\_\{w\}d} (largest single
+    $|weight|$), \code{evw\_share\_\{w\}d} (this symbol's share of \emph{all} routed-event
+    volume across the panel in that window, not a raw count --- see below).
+  \item \textbf{Event sentiment, flat window} (3-day \code{SENT\_WINDOW}):
+    \code{news\_finbert\_mean}/\code{news\_finbert\_min}, \code{news\_sentiment\_mean} (VADER)
+    --- the original flat-mean sentiment features.
+  \item \textbf{Event sentiment, momentum} (RavenPack-inspired --- a rolling
+    sentiment \emph{trend/inflection} signal, not a flat mean): \code{news\_sent\_mom\_finbert}
+    and \code{news\_sent\_mom\_vader} are each the 3-day mean minus a 14-day baseline mean
+    (\code{SENT\_LONG\_WINDOW}) of the same sentiment source; zero when the 14-day window has no
+    event coverage (rather than collapsing to the short mean) so a single fresh event on an
+    otherwise quiet symbol doesn't read as a large swing.
+  \item \textbf{Intensity-weighted sentiment}:
+    \code{news\_intensity\_weighted\_sent} --- a \emph{sum}, not a mean, of
+    $\mathrm{event\_intensity} \times \mathrm{finbert\_sentiment}$ over the 3-day window, so a
+    few high-intensity events register more than many low-intensity ones (which the flat-mean
+    features above cannot distinguish).
+  \item \textbf{Category taxonomy counts} (3-day window): \code{cat\_\{c\}} for each of
+    conflict/economic/political/disaster/health.
+  \item \textbf{Symbol one-hot} (\code{\_symbol\_onehot}): dropped at training time (constant
+    per $(symbol, horizon)$ model --- see \S9.3) but present in the raw frame for inspection.
+\end{itemize}
+
+A topic-tag-presence feature group is deliberately excluded from the current model: it
+correlates too closely with the category-count features above to add distinct signal at this
+sample size. (\code{services/forecasting/features.py::build\_training\_frame}/
+\code{\_price\_features}/\code{\_event\_features}.)
+
+\textbf{Cross-asset conditioning features} (VIX level, US Dollar Index level/1d-return, 10Y
+Treasury yield level/1d-return --- \code{MACRO\_SYMBOLS}/\code{\_macro\_features}, same module)
+give every panel symbol's model regime context from instruments its own price history alone
+doesn't cover (e.g.\ gold's model gains visibility into the dollar index). These are
+\textbf{deliberately lagged one bar beyond every other feature's $t$-cutoff convention} ($t-1$,
+not $t$): the US Dollar Index is mechanically derived from EUR/USD itself, and different
+data-vendor tickers aren't guaranteed an identical daily-bar cutoff, so a same-day cross-symbol
+join carries a look-ahead risk a same-symbol join doesn't have. A same-day version was tried
+first and produced a ROC-AUC of 0.657 on EUR/USD's price-only arm --- a magnitude this thesis's
+own \S12.2 benchmark treats as a leakage red flag, not a discovery --- which collapsed to 0.480
+(chance, identical to no macro features at all) under the extra one-bar lag.
+\textbf{Event-count features are also normalized to a share of same-window routed-event volume}
+(\code{evw\_share\_\{w\}d}), not left as a raw count, since a raw count means something different
+on a quiet news day than a busy one. Both this and a cyclical day-of-week/month-of-year calendar
+encoding (\code{\_calendar\_features} --- a pure function of the timestamp, so it cannot leak)
+are folded into the honest result reported in \S12.2.
+
+\subsection{Model}
+
+Per \textbf{(symbol, horizon)} pair, three gradient-boosted models are trained --- not pooled
+across the panel: a \textbf{classifier} producing a probability of an upward move, isotonically
+\textbf{calibrated}; a signed-return \textbf{regressor} producing the predicted percentage change,
+from which a predicted price and a confidence band are derived for the UI's forward projection;
+and a separate \textbf{magnitude regressor} (\code{vol\_reg}) trained on \code{|realized\_return|}
+rather than the signed change --- a \emph{volatility} target that turns out to validate for two
+symbols where the directional signal does not (\S12.3). Each
+symbol's hyperparameters (tree depth/leaves, sample constraints, L1/L2 regularization, and the
+boosting-round count) are selected independently against that symbol's own chronological
+holdout, via a small grid combined with early stopping, rather than one fixed configuration
+applied everywhere. This followed directly from evidence, not intuition: a walk-forward backtest
+scoped one symbol at a time showed materially different behavior per symbol (\S12.2), and a
+feature-importance check on the earlier pooled model showed it leaning on event features that
+didn't generalize --- consistent with one shared, unregularized configuration overfitting on the
+symbols where the signal is weaker. Artifacts are persisted per (symbol, horizon) and loaded
+lazily. (\code{services/forecasting/model.py::SymbolForecastModel}.)
+
+\subsection{Honest framing}
+
+Because public news is lagged and largely priced-in, the forecasting layer is positioned as a
+research-grade signal. Leakage --- not model capacity --- is identified as the principal threat,
+and is mitigated by the as-of discipline and an automated self-check in the backtest.
+
+% ---------------------------------------------------------------------------
+\section{LLM Orchestration}
+
+LLM access is mediated by a provider-agnostic layer exposing a uniform chat interface over hosted
+OpenAI-compatible providers (Groq, Cerebras, OpenRouter) and a self-hosted fallback (Ollama,
+three model tiers). Each \emph{role} (e.g.\ article analysis, importance scoring, topic
+enrichment/discovery, event routing, newsletter generation) maps to an ordered fallback chain in
+configuration, leading with the free-tier hosted providers and falling back to the local Ollama
+tier only as a last resort; unconfigured providers are skipped silently, and a failure on one
+provider transparently advances to the next. Per-provider timeouts are tuned to the provider's
+latency profile (notably a short, model-size-scaled timeout for the slow CPU-bound local models
+so they fail fast as a last resort).
+
+Entity extraction, general sentiment, translation, event-to-topic tagging, and event-to-indicator
+routing run on local non-LLM models (\S5, \S7, \S8) and never touch this layer. The LLM-routed
+roles are the ones with genuinely open-ended or generative output: article
+category/sub-category/geo/intensity classification, article importance rating, topic
+description/keyword enrichment and discovery, and the daily newsletter.
+
+Because hosted free-tier model availability and rate limits fluctuate continuously, a daily
+\textbf{discovery service} queries the provider's model catalogue, filters to free text models,
+probes the top candidates with a minimal request --- rejecting those that are rate-limited or
+that leak reasoning tokens instead of answering --- and caches the working set in Redis for the
+routing layer to consume, with a static configured list as the fallback.
+
+% ---------------------------------------------------------------------------
+\section{System Engineering and Deployment}
+
+The system is containerised with Docker Compose: an ASGI API server, separate light, heavy (four,
+split by model footprint --- \S3), and bulk queue workers, a cron scheduler, a built frontend
+served behind a reverse proxy, and the Redis and MongoDB backing stores. Migrations are centralised; the application bootstraps without
+manual configuration. Live updates (price ticks, aviation notices, earthquakes) reach the
+frontend over a Server-Sent Events endpoint backed by Redis pub/sub. All user-facing strings are
+internationalised (English and Arabic).
+
+% ---------------------------------------------------------------------------
+\section{Evaluation}
+
+\subsection{Methodology}
+
+Forecasting is evaluated by a \textbf{walk-forward (rolling-origin) backtest}
+(\code{services/forecasting/backtest.py::run\_backtest}, folds built by
+\code{services/forecasting/walkforward.py}): at each origin $t$ the model is retrained on data up
+to $t$ and asked to predict $t+h$, never peeking past $t$. Three \textbf{ablation arms} isolate
+the contribution of news events:
+
+\begin{enumerate}
+  \item na\"ive persistence,
+  \item price-only,
+  \item price + rule-routed events.
+\end{enumerate}
+
+Reported metrics are directional accuracy, macro-F1, ROC-AUC, and the Brier score with a
+reliability (calibration) curve. A built-in assertion verifies that every feature row's maximum
+event/bar date does not exceed its as-of date, guaranteeing the absence of look-ahead leakage.
+
+\subsection{Results}
+
+Two measurements, both against the current production corpus, evaluated via
+\code{evaluate\_forecasting} and \code{train\_and\_backtest\_forecast} exactly as production runs
+them (Appendix B).
+
+\textbf{Pooled routing/return evaluation} (730-day window, 44,265 events, 4-symbol panel,
+\code{results/evaluate\_forecasting/forecasting\_report.json}):
+
+\begin{itemize}
+  \item \textbf{Routing precision.} Of the events with a measurable price reaction (|next-close
+    return| > 1 trailing $\sigma$), the rule router's top-3 picks land on the actually-affected
+    symbol 28.1\% of the time (Precision@3 = 0.2812) --- statistically indistinguishable from the
+    28.0\% expected from picking 3 of 4 panel symbols at random. Directional accuracy on the
+    events it does route correctly is 51.0\%, itself a coin flip.
+  \item \textbf{Return MAE (1-day horizon, 24 walk-forward folds, 1,992 predictions).} The
+    price+events model's mean absolute error (0.010777) is 6.99\% \emph{worse} than always
+    predicting zero return (0.010073).
+\end{itemize}
+
+\textbf{Per-symbol, significance-tested backtest} (5-year walk-forward, \code{step\_days=30},
+per-fold-tuned \code{SymbolForecastModel} --- the same hyperparameter-selection logic the served
+model uses, \S9.3 --- over 10 years of backfilled PriceBar history). The events arm
+(price + rule-routed events) is compared against the price-only arm with a paired bootstrap over
+matched folds; $\Delta$~acc.\ and its $p$-value are events minus price-only:
+
+\begin{center}
+\small
+\begin{tabular}{lrrrrrr}
+\toprule
+Symbol & Horizon & $N$ & Na\"ive acc. & Price-only acc. & Events acc. & Events AUC \\
+\midrule
+EURUSD=X & 1d & 1281 & 49.5\% & 52.1\% & 51.5\% & 0.504 \\
+EURUSD=X & 5d & 1281 & 48.3\% & 49.4\% & 48.2\% & 0.497 \\
+GC=F     & 1d & 1238 & 54.8\% & 52.8\% & 53.4\% & 0.480 \\
+GC=F     & 5d & 1238 & 57.1\% & 52.6\% & 52.8\% & 0.483 \\
+CL=F     & 1d & 1238 & 52.3\% & 50.5\% & 51.9\% & 0.510 \\
+CL=F     & 5d & 1238 & 51.1\% & 50.7\% & 50.5\% & 0.504 \\
+SPY      & 1d & 1236 & 54.1\% & 53.0\% & 53.5\% & 0.511 \\
+SPY      & 5d & 1236 & 59.1\% & 56.9\% & 56.2\% & 0.459 \\
+\bottomrule
+\end{tabular}
+
+\vspace{4pt}
+\begin{tabular}{lrr}
+\toprule
+Symbol & Horizon & $\Delta$~acc.\ ($p$) \\
+\midrule
+EURUSD=X & 1d & $-0.0055$ ($p=0.687$) \\
+EURUSD=X & 5d & $-0.0117$ ($p=0.314$) \\
+GC=F     & 1d & $+0.0057$ ($p=0.546$) \\
+GC=F     & 5d & $+0.0024$ ($p=0.769$) \\
+CL=F     & 1d & $+0.0137$ ($p=0.263$) \\
+CL=F     & 5d & $-0.0016$ ($p=0.905$) \\
+SPY      & 1d & $+0.0049$ ($p=0.643$) \\
+SPY      & 5d & $-0.0073$ ($p=0.126$) \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{A clean, complete null.} All 8 pairs are non-significant (p ranging 0.126--0.905); all 8
+ROC-AUCs sit in $[0.459, 0.511]$, squarely inside the ``not distinguishable from chance''
+$[0.47, 0.53]$ band below --- not one pair, at any horizon, shows a routed-event signal that
+survives testing. Taken together with the pooled routing precision sitting at the random
+baseline, the event-routing feature does not add forecasting value in its current form. This is
+a genuine negative result, not a close-to-parity one --- consistent with the near-random-walk
+behaviour of liquid daily markets (\S6), reported as the finding rather than
+hedged. It does not overturn the thesis's central claims about pipeline architecture or
+LLM-scope discipline, but it does mean the event\,$\to$\,indicator routing rules
+(\S8) are not yet adding forecasting value; see \S13 for the
+implication and \S14 for follow-up directions.
+\code{services/forecasting/gating.py} encodes the interim policy this motivates: train the
+events arm only where it has been shown to help (\S9.3 --- currently GC=F 1d).
+
+\textbf{What's a reasonable expectation here?} Public-news-only directional forecasting of
+liquid daily instruments is bounded by market efficiency: published results in this space
+typically land at 51--55\% directional accuracy and ROC-AUC 0.52--0.56 --- a real but thin edge,
+not a strong signal --- with anything above that treated as a red flag for leakage rather than a
+discovery. ROC-AUC is the metric to trust over raw accuracy here, since accuracy on a
+directional-persistence baseline is easily inflated by a trending window without the baseline
+being genuinely predictive. At this project's sample sizes (n$\approx$1,236--1,281 predictions
+per symbol/horizon), a single-SE band around chance is roughly $\pm 0.03$ AUC, so anything inside
+$[0.47, 0.53]$ is not yet distinguishable from a coin flip --- every pair above sits in or below
+that band.
+
+A literature comparison against industry/academic news-driven forecasting work (RavenPack's
+rolling sentiment-momentum signal; GDELT-literature findings that geopolitical-risk commodities
+show effects over weeks rather than 1--5 days) motivates two feature-set extensions folded into
+the table above --- rolling sentiment-momentum features (3-day mean minus a 14-day baseline,
+rather than a flat window mean) and longer horizons (10d, 20d) tested on the geopolitical-risk
+commodities (GC=F, CL=F) --- neither moves the result: both remain inside the same null.
+
+\textbf{One last worry worth ruling out: was the null really about the amount of data?} A
+reasonable objection to any ``no effect'' finding is that it might be a ``wrong amount of
+history'' finding in disguise --- perhaps the model does better on a shorter, more recent slice,
+and training on the full run of history simply washes that out. So the panel was retrained across
+a sweep of training windows --- 1{,}000, 800, 700, 356, and 180 days --- with the test set held
+fixed (the same recent two years, ${\sim}500$ predictions per pair) so that the \emph{only} thing
+changing was how much history each model learned from, and with a deliberately widened
+hyperparameter grid (twelve capacity/regularization settings across five learning rates,
+\code{services/forecasting/model.py}; results in \code{results/forecast\_window\_sweep.json}) to
+give the events arm every chance to find something. It did not change the story. Across all forty
+(symbol, horizon, window) cells, every ROC-AUC stayed inside the same coin-flip band
+$[0.43, 0.55]$; not one training window pushed any pair convincingly past chance. Two cells did
+turn up a nominally ``significant'' accuracy gain --- gold's 5-day horizon on the two shortest
+windows ($\Delta$acc $+0.046$ and $+0.065$, $p<0.01$) --- but they are exactly the artifact
+\S12.2 warns about: their ROC-AUC is 0.48--0.50 (chance), so the accuracy is just riding gold's
+strong upward drift, not real skill. Where the shorter windows produced anything significant at
+all, it went the \emph{other} way: the events arm got worse, with crude oil's 5-day horizon
+losing up to nine accuracy points to the price-only model. The honest reading is that shrinking
+the training window doesn't uncover a hidden edge --- it just gives the routed-event features less
+data to be regularized against, so they add noise instead of signal. The null holds regardless of
+how much history the model trains on, or how hard the hyperparameter search looks for a way out
+of it.
+
+\subsection{A validated result: confidence-gated prediction}
+
+Everything above measures \emph{unconditional} accuracy --- a call on every single day. A
+separate evaluation tests the alternative that real trading/forecasting systems actually use:
+give up coverage for accuracy by only acting when the model's own predicted probability clears a
+threshold (a ``confidence gate'' / selective-prediction, reject-option approach), rather than
+forcing a directional call on every day regardless of conviction.
+
+\textbf{Methodology.} For each (symbol, horizon, arm), a confidence threshold is
+\emph{discovered} on the first third of the walk-forward test predictions, then checked against
+two disjoint, independent holdout blocks it never touched (discover on block 1 $\to$ validate on
+block 2; discover on blocks 1+2 $\to$ validate on block 3). A pair only counts as validated if
+\textbf{both} independent checks clear 55\% accuracy under the model's real per-fold
+hyperparameter tuning --- a single lucky split, or a threshold derived under fixed (untuned)
+hyperparameters, doesn't qualify.
+
+\textbf{Result --- one validated combination: GC=F, 1-day horizon, events arm.}
+
+\begin{center}
+\small
+\begin{tabular}{llllll}
+\toprule
+Symbol & Horizon & Arm & Threshold & Check A acc.\ ($N$) & Check B acc.\ ($N$) \\
+\midrule
+GC=F & 1d & events & $p \geq 0.7$ (min\_weight=0.3) & 55.2\% (96) & 56.9\% (239) \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+No other (symbol, horizon, arm) combination clears 55\% accuracy on both independent checks
+under real per-fold tuning at the current sample size --- not shipped, not claimed. The
+\code{min\_event\_weight} filter (dropping low-confidence \emph{routed} events before they reach
+the events arm, \code{services/forecasting/features.py::\_load\_events}) is what makes this
+pair's signal hold: GC=F 1d uses \code{min\_weight=0.3} in production; every other pair uses the
+global default (0.1) until similarly validated (\code{services/tasks.py::train\_forecast\_model\_task}
+trains via \code{train\_panel(..., router='rules', use\_gate=True)}, and
+\code{services/forecasting/gating.py::get\_min\_event\_weight} supplies the per-pair override).
+
+\textbf{Implementation.} \code{services/forecasting/confidence.py} persists validated
+$(symbol, horizon) \to threshold$ pairs --- currently just GC=F 1d;
+\code{SymbolForecastModel.predict\_rows} computes a \code{validated\_signal} boolean ---
+\code{True} only when a pair has a validated gate \emph{and} the current prediction clears it,
+never from the existing default 0.55/0.45 \code{direction} split alone. Backed by a real schema
+migration (\code{core.0032\_forecast\_validated\_signal}) and exposed via the API serializer, so
+downstream consumers can distinguish ``the model made a directional call'' from ``the model made
+a call this project has actually shown to be trustworthy'' --- for GC=F 1d today.
+
+\textbf{A second validated result: volatility-magnitude prediction.} Everything above concerns
+\emph{direction}. A separate, unconditional target --- the \emph{magnitude} of the move,
+\code{|realized\_return|}, predicted by a dedicated regressor head (\code{SymbolForecastModel.vol\_reg},
+\S9.3) alongside the signed-return regressor and exposed as \code{predicted\_volatility\_pct} ---
+clears the same validation bar for two symbols the directional signal never did. Under identical
+discipline (full walk-forward, real per-fold hyperparameter tuning, per-symbol paired bootstrap of
+predicted \code{|return|} against a naive ``training-window mean \code{|return|}'' baseline), CL=F
+and SPY show a strongly significant MAE reduction at \emph{both} horizons, while EURUSD=X and GC=F
+show nothing:
+
+\begin{center}
+\small
+\begin{tabular}{llrrrr}
+\toprule
+Symbol & Horizon & $N$ & Naive MAE & Model MAE & $\Delta$~MAE ($p$) \\
+\midrule
+CL=F & 1d & 1238 & 0.01318 & 0.01226 & $-0.00092$ ($p\approx0$) \\
+CL=F & 5d & 1238 & 0.02896 & 0.02775 & $-0.00121$ ($p\approx0$) \\
+SPY  & 1d & 1236 & 0.00552 & 0.00493 & $-0.00059$ ($p\approx0$) \\
+SPY  & 5d & 1236 & 0.01157 & 0.01077 & $-0.00080$ ($p\approx0$) \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+That is a 4--11\% relative error reduction, and it is \emph{additive} to the directional finding:
+CL=F showed no directional edge anywhere in \S12.2, yet its volatility is predictable ---
+consistent with the well-established asymmetry that return \emph{magnitude} (volatility) is far
+more forecastable than return \emph{sign}. It is served under the same ``don't claim more than
+what's shown'' posture as the confidence gate: \code{predicted\_volatility\_pct} is computed for
+every symbol (it costs nothing extra at train time) but flagged
+\code{volatility\_signal\_validated=True} only for CL=F and SPY
+(\code{services/forecasting/confidence.py::volatility\_signal\_validated}), backed by its own
+schema migration (\code{core.0033\_forecast\_predicted\_volatility\_pct}) and exposed via the API
+serializer.
+
+\subsection{Comparison to published and industry benchmarks}
+
+Is 55--65\% (confidence-gated, $\sim$15--25\% of days) actually good? Context matters --- both the
+academic literature and real trading systems set the bar much lower than intuition suggests:
+
+\begin{longtable}{@{}p{4.2cm}p{2.6cm}p{4.5cm}p{4cm}@{}}
+\toprule
+Reference point & Metric & Reported value & Directly comparable? \\
+\midrule
+\endhead
+\textbf{This project --- confidence-gated} & Directional accuracy (GC=F 1d, $\sim$15--25\% of
+  days) & 55--57\%, validated twice out-of-sample under real per-fold tuning (\S12.3) &
+  --- \\
+\textbf{This project --- unconditional} & Directional accuracy (all 4 symbols, every day) &
+  $\sim$49--57\%, no significant events lift (\S12.2) & --- \\
+Academic ML literature, daily direction, liquid single-name/FX/commodity instruments & Accuracy /
+  ROC-AUC & 51--55\% / 0.52--0.56 & Yes --- closest apples-to-apples benchmark; this project
+  already treats numbers above this band as a leakage red flag (\S9.2, \S12.2) before trusting
+  them \\
+Renaissance Technologies, Medallion Fund (the most successful quant fund on record) & Per-trade
+  win rate & $\sim$50.75\%, at massive trade volume/frequency & Partially --- different
+  instrument universe and holding frequency, but the reference point for what a \emph{real,
+  sustained} edge looks like in efficient markets: barely above a coin flip, turned into
+  $\sim$62\%/yr gross returns purely through volume and diversification, not high per-trade
+  conviction \\
+RavenPack Sentiment Index (commercial news-analytics vendor) & Correlation with S\&P 500 &
+  $\sim$79\% (2000--2011, index-level, long window) & No --- a macro co-movement metric over
+  years, not single-name daily directional accuracy; included to show what ``good'' looks like
+  under a different, non-comparable framing \\
+ML stock-prediction papers claiming 90\%+ accuracy & Directional accuracy & 90--97\% claimed & No
+  --- flagged across the literature (and by this project's own leakage-check standard, \S9.2) as
+  very likely an overfitting/leakage artifact rather than genuine skill \\
+\bottomrule
+\end{longtable}
+
+\textbf{Verdict --- is this good enough for a model?} Conditionally yes, and the qualifier
+matters. The confidence-gated numbers sit \emph{above} both the credible academic band and
+Renaissance's famous real-world edge, which cuts two ways: either this project found something
+genuine by properly trading coverage for conviction (a legitimate, standard technique ---
+selective prediction with a reject option), or it simply hasn't been stress-tested enough yet to
+fully trust at this specific level. Reasons for cautious confidence rather than either extreme:
+
+\begin{itemize}
+  \item It holds under the model's real per-fold hyperparameter tuning, not just a
+    fixed-parameter approximation --- the stricter standard this project applies to itself
+    before trusting a result.
+  \item It's honestly scoped: a \code{validated\_signal} flag, not a claim that the model is
+    right every day --- exactly the selective-prediction posture the ``good'' reference points
+    above actually use.
+\end{itemize}
+
+Reasons it is \textbf{not} yet a proven trading edge:
+
+\begin{itemize}
+  \item Only one (symbol, horizon, arm) combination clears the validation bar at the current
+    sample size; every other pair tested does not.
+  \item No transaction costs, slippage, or execution modeling anywhere in this evaluation --- real
+    edges this size can evaporate entirely once trading frictions are included.
+  \item Test spans a few years of walk-forward folds, not the multi-regime history a genuine edge
+    needs to survive before being trusted at scale.
+  \item Even the one surviving pair is thin enough (55.2\%/56.9\% across its two checks) that a
+    further re-check could drop it.
+\end{itemize}
+
+The honest position: ship it as a labeled, auxiliary confidence signal (done, \S12.3) --- not as
+a standalone trading system --- and keep re-validating it on fresh data rather than treating this
+write-up as the final word.
+
+\subsection{Category classifier accuracy: a held-out labeled benchmark}
+
+The on-prem zero-shot category classifier (\S5) has no training-time labeled data by design
+(\S9.3), which means its accuracy against this project's exact taxonomy had never been formally
+measured against an independent set of human judgments. To close that gap, 97 articles are
+sampled fresh from the full set of enabled RSS sources, classified by the on-prem annotate pass,
+and independently labeled by hand (category, sub-category, country, \code{located}) from each
+article's title and lead --- a genuine held-out benchmark, disjoint from anything used to build
+the zero-shot prototypes or gazetteer.
+
+\begin{center}
+\small
+\begin{tabular}{lrr}
+\toprule
+Field & Exact-match accuracy & $N$ \\
+\midrule
+Category & 89.7\% (87/97) & 97 \\
+Category + sub-category & 85.6\% (83/97) & 97 \\
+Country (geo) & 91.8\% (89/97) & 97 \\
+\code{located} boolean & 96.9\% (94/97) & 97 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Misses cluster in a small number of recognizable shapes rather than being spread uniformly:
+diplomatic/military-cooperation stories mislabeled as \code{conflict}/\code{terrorism} (a statue
+unveiling for a historical rescue mission, a government relaying ``comments and concerns'' to an
+ally, a joint military drill between allied states); disaster-adjacent human-interest coverage
+mislabeled as \code{conflict} (an official visiting earthquake victims); and ordinary crime
+routed to \code{political}/\code{conflict} instead of \code{general} (a local police-failure
+story, a homicide investigation). Geo misses are mostly about \emph{which} country a
+multi-country story is ``about,'' not gazetteer failures on unambiguous single-country stories.
+This is consistent with, not contradictory to, the honest framing elsewhere in this thesis: 90\%
+sits inside the range this project already treats as a credible (not suspiciously high) accuracy
+for a zero-labeled-data classifier, and the miss patterns above are legible, taxonomy-level
+ambiguities rather than a hidden systemic failure.
+
+% ---------------------------------------------------------------------------
+\section{Discussion and Limitations}
+
+\begin{itemize}
+  \item \textbf{News is lagged and priced-in.} The predictive ceiling for public-news features on
+    liquid instruments is low by construction; results should be read against the na\"ive
+    baseline.
+  \item \textbf{LLM non-determinism.} Where the LLM is still used (live-traffic
+    category/geo/intensity classification, topic enrichment/discovery, newsletter generation),
+    its output is non-deterministic; the deterministic rule router removes non-determinism from
+    the routing feature entirely. The high-volume backfill classification path, entity
+    extraction, sentiment, translation, topic tagging, and event routing never touch the LLM,
+    confining this concern to the live-traffic trickle and free-form prose.
+  \item \textbf{Coverage and source bias.} Source selection, language coverage, and feed latency
+    bias which events are seen at all.
+  \item \textbf{Geolocation ambiguity.} Place disambiguation is imperfect; mis-geolocated events
+    introduce noise into both the map and the location-based features.
+  \item \textbf{Free-tier operational constraints.} Hosted LLM quotas cap sustained throughput;
+    the orchestration and discovery layers manage but do not eliminate this constraint.
+\end{itemize}
+
+% ---------------------------------------------------------------------------
+\section{Conclusion and Future Work}
+
+This thesis demonstrated that a single real-time pipeline can extract geolocated news events and
+reuse them as features for leakage-free short-horizon market forecasting, serving both a
+situational-awareness product and a quantitative study. The empirical contribution is a careful,
+baseline-anchored negative result --- the current event-routing rules did not improve on
+price-only or na\"ive baselines --- reported honestly rather than reframed as success.
+
+Future work includes: revising or re-training the event\,$\to$\,indicator routing rules against
+measured performance rather than fixed heuristics --- \S12.2's significance-tested,
+properly-powered results show the current rules don't yet clear that bar for any panel pair on
+an unconditional basis, motivating the evidence-gate in \code{services/forecasting/gating.py}
+(train the events arm only where it's shown to help --- currently GC=F 1d, per \S12.3) as the
+interim policy while routing itself is revised;
+incorporating higher-frequency and alternative data; extending horizons and the indicator panel;
+re-running the walk-forward evaluation itself as the backfill corpus keeps growing past the
+$\sim$5 years used here, now that both the served model and the evaluation are per-symbol
+(\S9.3) --- trying sequence models is a natural next step once there's enough per-symbol history;
+and richer event modelling (causal chains, entity-level resolution). The LLM orchestration layer
+also invites study as a contribution in its own right, e.g.\ cost/quality-aware routing under
+fluctuating provider availability.
+
+% ---------------------------------------------------------------------------
+\section*{References}
+\addcontentsline{toc}{section}{References}
+
+\textbf{NLP/classification models used in the pipeline (\S2, \S5):}
+
+\begin{itemize}
+  \item Yin, W., Hay, J., Roth, D. (2019). \emph{Benchmarking Zero-shot Text Classification:
+    Datasets, Evaluation and Entailment Approach.} EMNLP --- the NLI-entailment formulation
+    this project's zero-shot category classifier is built on.
+  \item He, P., Gao, J., Chen, W. (2021/2023). \emph{DeBERTaV3: Improving DeBERTa using
+    ELECTRA-Style Pre-Training with Gradient-Disentangled Embedding Sharing} ---
+    \code{deberta-v3-base-zeroshot-v2.0}, the primary zero-shot classifier.
+  \item Reimers, N., Gurevych, I. (2019). \emph{Sentence-BERT: Sentence Embeddings using
+    Siamese BERT-Networks.} EMNLP --- the sentence-embedding + cosine-similarity approach used
+    for sub-category prototypes, clustering, and topic matching
+    (\code{paraphrase-multilingual-MiniLM-L12-v2}).
+  \item Tedeschi, S., Maiorca, V., Campolungo, N., Cecconi, F., Navigli, R. (2021).
+    \emph{WikiNEuRal: Combined Neural and Knowledge-based Silver Data Creation for
+    Multilingual NER.} EMNLP Findings --- \code{wikineural}, the NER model behind geocoding.
+  \item Araci, D. (2019). \emph{FinBERT: Financial Sentiment Analysis with Pre-trained
+    Language Models.} arXiv:1908.10063 --- the financial-sentiment scorer.
+  \item Hutto, C.J., Gilbert, E. (2014). \emph{VADER: A Parsimonious Rule-based Model for
+    Sentiment Analysis of Social Text.} ICWSM --- the lexicon-based general-sentiment scorer.
+  \item Junczys-Dowmunt, M. et al. (2018). \emph{Marian: Fast Neural Machine Translation in
+    C++.} ACL (demo track) --- the MarianMT English$\to$Arabic translation model.
+\end{itemize}
+
+\textbf{Gradient boosting, calibration, and tabular ML (\S9, \S12.1--12.2):}
+
+\begin{itemize}
+  \item Ke, G., Meng, Q., Finley, T., Wang, T., Chen, W., Ma, W., Ye, Q., Liu, T.-Y. (2017).
+    \emph{LightGBM: A Highly Efficient Gradient Boosting Decision Tree.} NeurIPS.
+  \item Niculescu-Mizil, A., Caruana, R. (2005). \emph{Predicting Good Probabilities With
+    Supervised Learning.} ICML --- the empirical case for post-hoc calibration of
+    tree-ensemble/boosted-model probabilities, motivating this project's isotonic-calibration
+    choice (\S12.2).
+  \item Zadrozny, B., Elkan, C. (2002). \emph{Transforming Classifier Scores into Accurate
+    Multiclass Probability Estimates.} KDD --- isotonic regression for calibration, the
+    specific method used here (\code{sklearn.calibration.CalibratedClassifierCV}).
+\end{itemize}
+
+\textbf{Geoparsing (\S2, \S6):}
+
+\begin{itemize}
+  \item Gritta, M., Pilehvar, M.T., Limsopatham, N., Collier, N. (2018). \emph{What's missing
+    in geographical parsing?} Language Resources and Evaluation, 52(2) --- survey of
+    place-name resolution methods and failure modes, the general problem this project's
+    gazetteer + NER + demonym-fallback approach addresses.
+\end{itemize}
+
+\textbf{News-driven financial prediction, event studies, and selective prediction (\S6, \S9,
+\S12.3):}
+
+\begin{itemize}
+  \item Tetlock, P. (2007). \emph{Giving Content to Investor Sentiment: The Role of Media in
+    the Stock Market.} Journal of Finance, 62(3) --- foundational finding that news-sentiment
+    signals are real but weak/lagged on liquid markets, consistent with this project's own
+    honest baseline.
+  \item Ding, X., Zhang, Y., Liu, T., Duan, J. (2015). \emph{Deep Learning for Event-Driven
+    Stock Prediction.} IJCAI --- representative of the event-embedding-to-price-movement
+    literature this project's routing/forecasting layer sits alongside.
+  \item L\'opez de Prado, M. (2018). \emph{Advances in Financial Machine Learning.} Wiley ---
+    source of the purged/embargoed cross-validation critique this thesis names as an open
+    limitation (\S12.4 of the presentation reference doc) rather than claims to have fully
+    implemented.
+  \item Chow, C.K. (1970). \emph{On optimum recognition error and reject tradeoff.} IEEE
+    Transactions on Information Theory --- foundational reject-option/selective-prediction
+    theory underlying this project's confidence-gating approach (\S12.3).
+  \item El-Yaniv, R., Wiener, Y. (2010). \emph{On the Foundations of Noise-free Selective
+    Classification.} Journal of Machine Learning Research --- selective-prediction
+    risk-coverage guarantees, the same family of technique as the confidence gate.
+  \item Benjamini, Y., Hochberg, Y. (1995). \emph{Controlling the False Discovery Rate: A
+    Practical and Powerful Approach to Multiple Testing.} JRSS-B --- the false-discovery-rate
+    framing this project uses (alongside a stricter Bonferroni bound) when interpreting
+    multiple significance tests across symbol/horizon pairs.
+\end{itemize}
+
+\textbf{Comparable-systems benchmarks cited in \S12.4} (``Comparison to published and industry
+benchmarks'') --- the reference points this thesis's own confidence-gated result is measured
+against:
+
+\begin{itemize}
+  \item \textbf{Academic ML literature, daily directional prediction on liquid single-name/FX/
+    commodity instruments} --- reported accuracy in the 51--55\% range and ROC-AUC in the
+    0.52--0.56 range is the recurring finding across published work attempting news- or
+    price-based next-day direction prediction on efficient, liquid markets; this is the closest
+    apples-to-apples baseline to this project's own unconditional and confidence-gated numbers.
+    This project independently treats any number materially above this band as a leakage red
+    flag before trusting it (\S9.2, \S12.2) --- consistent with the same literature's own
+    self-critique below.
+  \item \textbf{Renaissance Technologies, Medallion Fund} --- publicly reported per-trade win rate
+    of roughly 50.75\% at massive trade volume/frequency, converted into $\sim$62\%/year gross
+    returns purely through volume and diversification rather than high per-trade conviction.
+    Widely cited (financial press, industry commentary on quantitative trading) as the reference
+    point for what a \emph{real, sustained} edge looks like in efficient markets --- barely above
+    a coin flip per trade.
+  \item \textbf{RavenPack Sentiment Index} --- a commercial news-analytics vendor's sentiment
+    index reported $\sim$79\% correlation with the S\&P 500 over 2000--2011 (index-level,
+    long-window co-movement). Included specifically to show what ``good'' looks like under a
+    different, non-comparable framing (a macro correlation over years, not single-name daily
+    directional accuracy) --- not treated as a same-metric comparison anywhere in \S12.4.
+  \item \textbf{ML stock-prediction papers claiming 90\%+ directional accuracy} --- a recurring
+    pattern flagged across meta-reviews and replication attempts in the quantitative-finance ML
+    literature: claims in this range are frequently traced to look-ahead/leakage (same-day
+    feature computation, dataset-wide normalization before a train/test split), non-blocked
+    cross-validation on autocorrelated time series, or unreported multiple-comparisons/selection
+    bias across tickers and hyperparameters. This project treats such claims as very likely
+    overfitting/leakage artifacts rather than genuine skill, a position adopted in part from this
+    same literature's own critique and in part from this project's own leakage-red-flag
+    threshold and automated as-of assertion (\S12.2), which exist specifically to catch this
+    class of artifact before it reaches a reported number.
+\end{itemize}
+
+% ---------------------------------------------------------------------------
+\appendix
+
+\section{Indicator Panel}
+
+The default forecast panel comprises four liquid, macro-sensitive instruments: Crude Oil, Gold,
+an S\&P 500 proxy, and EUR/USD. Bitcoin was dropped from the forecast target set (it remains
+tracked and streamed elsewhere) because crypto volatility is not news-driven the way the rest of
+the panel is, and its inclusion diluted the event-routing signal. The panel is
+database-configurable; changing it triggers a retrain because feature columns are one-hot encoded
+over the active panel.
+
+\section{Reproduction Commands}
+
+\begin{lstlisting}
+# Forecasting layer
+python manage.py backfill_prices --years 5       # seed daily OHLC bars
+python manage.py route_events                    # associate events with indicators (deterministic rules)
+python manage.py train_forecast                  # fit calibrated clf + reg per horizon
+python manage.py run_forecast                    # write current forecasts
+python manage.py train_and_backtest_forecast     # train + 2-year walk-forward backtest, printed table
+python manage.py evaluate_forecasting --days 730 # routing Precision@k + return MAE vs. zero baseline -> JSON report
+
+# Dependency-light self-tests (leakage / fallback / train-predict roundtrip)
+DJANGO_SETTINGS_MODULE=settings.base python -m tests.tests_forecast
+\end{lstlisting}
+
+\end{document}

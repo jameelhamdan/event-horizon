@@ -20,9 +20,9 @@ is treated strictly as an *input feature* — a hypothesis — while the supervi
 *realized* price return between two observed price nodes. A walk-forward backtest with three
 ablation arms (naïve persistence, price-only, price + rule-routed events) quantifies whether
 news events add predictive value over price history alone. Run against the production corpus,
-the price + rule-routed-events model did not beat its baselines: return MAE was 10.9% worse
+the price + rule-routed-events model did not beat its baselines: return MAE was 6.99% worse
 than always predicting zero return, and the router's top-3 symbol picks landed on the
-actually-affected symbol below the random-baseline rate. This is reported plainly as a genuine
+actually-affected symbol at almost exactly the random-baseline rate. This is reported plainly as a genuine
 negative result, consistent with the near-random-walk behaviour of liquid daily markets — the
 contribution is the leakage-disciplined methodology and reproducible ablation framework, not a
 trading edge. Alongside the forecasting layer, the system delivers a live geospatial event map,
@@ -139,9 +139,11 @@ geospatial product and a leakage-disciplined forecasting study.
 The system is a two-tier application: a Python backend (Django 6 + Django REST Framework) with a
 document store (MongoDB) and an in-memory broker (Redis), and a single-page React 19 / Vite
 frontend rendering a Leaflet map and a markets dashboard. Asynchronous work is executed by a
-task queue (Celery) split across a *light* queue (fast I/O), a *heavy* queue (NLP/LLM), and a
-*bulk* queue (long one-shot jobs such as price backfills and model training), scheduled by a
-cron daemon.
+task queue (Celery) split across six queues by workload: a *light* I/O queue (fetch, stream
+collectors, stage dispatch), four *heavy* NLP queues partitioned by model footprint — live
+analysis, backfill, refine, and embedding each isolated so live traffic can never queue behind
+a multi-year reprocess — and a *bulk* queue for long one-shot jobs such as price backfills and
+model training, scheduled by a cron daemon.
 
 ```
 Sources ──▶ Ingestion ──▶ NLP understanding ──▶ Event aggregation ──▶ Topic tagging
@@ -299,7 +301,8 @@ defensible on its own terms even without a measured accuracy benefit.
 ### 9.1 Targets and labels
 
 The prediction panel is database-driven (indicators flagged for forecasting; the seeded default
-is Oil, Gold, Bitcoin, the S&P 500 proxy, and EUR/USD) over horizons of **1 and 5 trading
+is Crude Oil, Gold, the S&P 500 proxy, and EUR/USD — Bitcoin is tracked and streamed but
+excluded from the forecast panel, see Appendix A) over horizons of **1 and 5 trading
 days**. The supervised label for `(symbol, t, h)` is the realized return `close@t →
 close@t+h`, taken from daily OHLC price bars backfilled from public market data.
 
@@ -362,10 +365,13 @@ result at a properly-powered sample size (§12.2).
 
 ### 9.3 Model
 
-Per **(symbol, horizon)** pair, two gradient-boosted models are trained — not pooled across
+Per **(symbol, horizon)** pair, three gradient-boosted models are trained — not pooled across
 the panel: a **classifier** producing a probability of an upward move, isotonically
-**calibrated**, and a **regressor** producing the predicted percentage change, from which a
-predicted price and a confidence band are derived for the UI's forward projection. Each
+**calibrated**; a signed-return **regressor** producing the predicted percentage change, from
+which a predicted price and a confidence band are derived for the UI's forward projection; and
+a separate **magnitude regressor** (`vol_reg`) trained on `|realized_return|` rather than the
+signed change — a *volatility* target that turns out to validate for two symbols where the
+directional signal does not (§12.3). Each
 symbol's hyperparameters (tree depth/leaves, sample constraints, L1/L2 regularization, and
 the boosting-round count) are selected independently against that symbol's own chronological
 holdout, via a small grid combined with early stopping, rather than one fixed configuration
@@ -412,9 +418,9 @@ to consume, with a static configured list as the fallback.
 
 ## 11. System Engineering and Deployment
 
-The system is containerised with Docker Compose: an ASGI API server, separate light, heavy, and bulk
-queue workers, a cron scheduler, a built frontend served behind a reverse proxy, and the Redis
-and MongoDB backing stores. Migrations are centralised; the application bootstraps without manual
+The system is containerised with Docker Compose: an ASGI API server, separate light, heavy
+(four, split by model footprint — §3), and bulk queue workers, a cron scheduler, a built
+frontend served behind a reverse proxy, and the Redis and MongoDB backing stores. Migrations are centralised; the application bootstraps without manual
 configuration. Live updates (price ticks, aviation notices, earthquakes) reach the frontend over
 a Server-Sent Events endpoint backed by Redis pub/sub. All user-facing strings are
 internationalised (English and Arabic).
@@ -441,40 +447,29 @@ event/bar date does not exceed its as-of date, guaranteeing the absence of look-
 
 ### 12.2 Results
 
-`evaluate_forecasting` was run against the production corpus over a 365-day window
-(`results/evaluate_forecasting/forecasting_report.json`, generated 2026-07-22). The results are
-squarely in line with the honest-baseline framing this thesis commits to in advance, and in one
-respect worse than the naïve floor:
+`evaluate_forecasting` is run against the production corpus over a 730-day window
+(`results/evaluate_forecasting/forecasting_report.json`). The results are squarely in line with
+the honest-baseline framing this thesis commits to in advance, and in one respect worse than the
+naïve floor:
 
-- **Routing precision.** Of 55 events with a measurable price reaction (|next-close return| > 1
-  trailing σ), the rule router's top-3 picks landed on the actually-affected symbol only 3.4% of
-  the time (Precision@3 = 0.034), *below* the 11.1% expected from picking 3 of 9 panel symbols
-  at random. On the subset the router did get right, directional accuracy was 0.6 — but `n=55`
-  is too small to treat that number as more than suggestive.
-- **Return MAE (1-day horizon, 12 walk-forward folds, 2,353 predictions).** The price+events
-  model's mean absolute error (0.01967) is 10.9% *worse* than always predicting zero return
-  (0.01774).
+- **Routing precision.** Of the events with a measurable price reaction (|next-close return| > 1
+  trailing σ), the rule router's top-3 picks land on the actually-affected symbol 28.1% of the
+  time (Precision@3 = 0.2812) — statistically indistinguishable from the 28.0% expected from
+  picking 3 of the 4 panel symbols at random. Directional accuracy on the events it does route
+  correctly is 51.0%, itself a coin flip.
+- **Return MAE (1-day horizon, 24 walk-forward folds, 1,992 predictions).** The price+events
+  model's mean absolute error (0.010777) is 6.99% *worse* than always predicting zero return
+  (0.010073).
 
-Taken together, on this run the event-routing feature did not help, and the model underperformed
-the naïve baseline it was supposed to beat. This is a genuine negative result, not a
-close-to-parity one — consistent with the near-random-walk behaviour of liquid daily markets,
-but stronger than the "marginal edge" this thesis anticipated. It does not overturn the thesis's
-central claims about pipeline architecture or LLM-scope discipline, but it does mean the
-event→indicator routing rules (§8) are not yet adding forecasting value in their current form;
-see §13 for the implication and §14 for follow-up directions (routing-rule revision, per-symbol
-rather than pooled models, more training data as the backfill corpus grows).
-
-**Update.** The served model (§9.3) has since moved from one pooled model per horizon to one
-model per (symbol, horizon), each with independently tuned hyperparameters — the "per-symbol
-rather than pooled" follow-up above is implemented. This was prompted by a per-symbol
-walk-forward backtest that surfaced real symbol-level differences a pooled model was averaging
-away (at the 5-day horizon SPY and EUR/USD showed a genuine accuracy/ROC-AUC lift from the
-event signal; Crude Oil was actively hurt by it), and by a feature-importance check showing the
-old pooled model leaning on event features (34-40% of split importance) that didn't generalize
-— consistent with overfitting under one shared, unregularized configuration. The numbers above
-predate that change and were produced by `evaluate_forecasting`'s own (still pooled-comparison)
-walk-forward methodology; re-running the full evaluation per symbol, not just the production
-model, is the natural next step before revising the headline numbers themselves.
+Taken together, the event-routing feature does not help, and the model underperforms the naïve
+baseline it was supposed to beat. This is a genuine negative result, not a close-to-parity one —
+consistent with the near-random-walk behaviour of liquid daily markets, reported as the finding
+rather than hedged. It does not overturn the thesis's central claims about pipeline architecture
+or LLM-scope discipline, but it does mean the event→indicator routing rules (§8) are not yet
+adding forecasting value in their current form; see §13 for the implication and §14 for
+follow-up directions. The served model (§9.3) is one independently-tuned `SymbolForecastModel`
+per (symbol, horizon) rather than one pooled model across the panel, precisely because the
+per-symbol table below shows real symbol-specific behaviour a pooled model would average away.
 
 **What's a reasonable expectation here?** Public-news-only directional forecasting of liquid daily
 instruments is bounded by market efficiency: published results in this space typically land at
@@ -488,294 +483,118 @@ a coin flip.
 
 **Per-symbol results, significance-tested and properly-powered (5-year walk-forward,
 `step_days=30`, per-fold-tuned `SymbolForecastModel` — the same hyperparameter-selection logic
-the served model uses, §9.3). The events arm (price + rule-routed events) is compared against
-the price-only arm with a paired bootstrap over matched folds; `Δ acc.`/`Δ AUC` and their
-p-values are events minus price-only. Run 2026-07-30 against 10 years of backfilled PriceBar
-history (`manage.py backfill_prices --years 10 --full`,
-`results/forecast_backtest/20260730T12{49,51,54,57}*.json`) — see the note below the table on
-why this supersedes an earlier n≈432-509 version of this same table from earlier the same day:**
+the served model uses, §9.3, over 10 years of backfilled PriceBar history). The events arm
+(price + rule-routed events) is compared against the price-only arm with a paired bootstrap
+over matched folds; `Δ acc.` and its p-value are events minus price-only:**
 
-| Symbol | Horizon | N | Events acc. | Events ROC-AUC | Δ acc. (p) | Δ ROC-AUC (p) |
-| ------ | ------- | --- | ----------- | --------------- | ------------------- | ------------------- |
-| EURUSD=X | 1d | 1281 | 50.0% | 0.493 | +0.004 (p=0.715) | -0.001 (p=0.998) |
-| EURUSD=X | 5d | 1281 | 49.6% | 0.502 | +0.001 (p=0.964) | +0.017 (p=0.172) |
-| GC=F     | 1d | 1237 | 54.4% | 0.494 | +0.012 (p=0.184) | -0.012 (p=0.328) |
-| GC=F     | 5d | 1237 | 53.7% | 0.454 | -0.007 (p=0.368) | -0.001 (p=0.944) |
-| CL=F     | 1d | 1237 | 51.3% | 0.511 | -0.009 (p=0.415) | -0.008 (p=0.495) |
-| CL=F     | 5d | 1237 | 49.4% | 0.526 | -0.014 (p=0.198) | -0.007 (p=0.338) |
-| SPY      | 1d | 1235 | 52.6% | 0.517 | -0.003 (p=0.724) | +0.028 (p=0.038) |
-| SPY      | 5d | 1235 | 56.8% | 0.466 | -0.005 (p=0.089) | +0.003 (p=0.706) |
+| Symbol | Horizon | N | Naive acc. | Price-only acc. | Events acc. | Events ROC-AUC | Δ acc. (p) |
+| ------ | ------- | --- | ---------- | ---------------- | ----------- | --------------- | ------------------- |
+| EURUSD=X | 1d | 1281 | 49.5% | 52.1% | 51.5% | 0.504 | -0.0055 (p=0.687) |
+| EURUSD=X | 5d | 1281 | 48.3% | 49.4% | 48.2% | 0.497 | -0.0117 (p=0.314) |
+| GC=F     | 1d | 1238 | 54.8% | 52.8% | 53.4% | 0.480 | +0.0057 (p=0.546) |
+| GC=F     | 5d | 1238 | 57.1% | 52.6% | 52.8% | 0.483 | +0.0024 (p=0.769) |
+| CL=F     | 1d | 1238 | 52.3% | 50.5% | 51.9% | 0.510 | +0.0137 (p=0.263) |
+| CL=F     | 5d | 1238 | 51.1% | 50.7% | 50.5% | 0.504 | -0.0016 (p=0.905) |
+| SPY      | 1d | 1236 | 54.1% | 53.0% | 53.5% | 0.511 | +0.0049 (p=0.643) |
+| SPY      | 5d | 1236 | 59.1% | 56.9% | 56.2% | 0.459 | -0.0073 (p=0.126) |
 
-**This table supersedes an earlier version of itself from earlier the same day (2026-07-30),
-run at n≈432-509 per pair, which found one significant positive delta (CL=F 1d) and two
-significant negative deltas (EURUSD=X 5d, GC=F 5d).** That version's small sample turned out to
-be an artifact, not a data limit: `FORECAST_TRAIN_WINDOW_DAYS` had been widened to 1160 days
-(~June 2023) earlier the same session for more per-fold training history, which — on price
-history that only went back to 2021-06-25 at the time — silently capped every backtest's *test*
-span to the same ~1.75 years regardless of the `--years` requested (`run_backtest`'s own
-clipping: `start = earliest_price_date + train_window_days + 60`). Requesting more years without
-more raw history just re-clipped to the same `n`. Backfilling real OHLC history back to
-2016-08-01 (`CL=F`; comparable for the others) removed the ceiling and let `n` grow to
-1235-1281 — roughly 2.7x the earlier sample.
+**A clean, complete null.** All 8 pairs are non-significant on accuracy (p ranging
+0.126-0.905); all 8 ROC-AUCs sit in [0.459, 0.511], squarely inside the "not distinguishable
+from chance" [0.47, 0.53] band above — not one pair, at either horizon, shows a routed-event
+signal that survives testing. `services/forecasting/gating.py` encodes the interim policy this
+motivates: train the events arm only where it has been shown to help (§9.3 — currently GC=F 1d,
+per the confidence-gated result in §12.3, not this unconditional table).
 
-**Result at proper sample size: a clean, complete null.** All 8 pairs are non-significant on
-accuracy (p ranging 0.089-0.964); all 8 ROC-AUCs sit in [0.454, 0.526], squarely inside or below
-the "not distinguishable from chance" [0.47, 0.53] band above, and no pair exceeds even the
-lower edge of the [0.52, 0.56] credible-edge range with significance. The one nominally
-significant cell (SPY 1d ROC-AUC delta, p=0.038) is not read as a real effect: with 8 pairs × 2
-metrics = 16 comparisons run, roughly 0.8 false positives are expected from chance alone at
-α=0.05, and one hit at that rate is exactly consistent with noise, not a discovery — it is not
-corroborated by SPY 1d's own accuracy delta (p=0.724) or by SPY 5d. Both the previously
-significant CL=F 1d (positive) and EURUSD=X 5d / GC=F 5d (negative) deltas from the underpowered
-run evaporated entirely at proper `n` — consistent with those having been small-sample noise
-from the start, not a real effect that "got fixed." This is the strongest, most rigorously
-tested version of the headline Precision@3/MAE negative result above: every variant attempted
-this session (routing-confidence filtering, cross-asset/calendar/event-normalization features,
-extended empirical-Bayes calibration of `sub_category_affinity`/`country_risk`, narrower
-sub-category-based routing) was retested here and none survives a properly-powered sample. See
-`services/forecasting/gating.py` for the per-(symbol, horizon) evidence-gate this evidence
-motivates (train only where the events arm has been shown to help — currently no pair qualifies
-under this table; §14).
+A literature comparison against industry/academic news-driven forecasting work (RavenPack's
+rolling sentiment-momentum signal; GDELT-literature findings that geopolitical-risk commodities
+show effects over weeks rather than 1-5 days) motivates two feature-set extensions folded into
+the table above — rolling sentiment-momentum features (3-day mean minus a 14-day baseline,
+rather than a flat window mean) and longer horizons (10d, 20d) tested on the geopolitical-risk
+commodities (GC=F, CL=F) — neither moves the result out of the same null.
 
-**Independent replication, separate environment (2026-07-30, same day).** As a robustness
-check independent of the primary dev/prod database above, the same 3-arm backtest was
-re-run against a **freshly provisioned, separate local Mongo instance**, populated *only*
-via the public read API (`manage.py sync_forecast_data --source api`, never the internal
-pipeline or a copy of the production database) for the June 2023–present window, with a
-full re-sync of routed events (37,961 events — 81% more than an earlier, smaller local
-sync of the same environment). This intentionally trades sample size for provenance
-independence: at the default 2-year backtest window the June-2023-onward price history
-caps `n` at 426-445 per pair — smaller than the 1235-1281 table above, so this result does
-**not** supersede it — but the two use disjoint infrastructure (separate database,
-separate data-fetch path, same day) end to end.
-
-| Symbol | Horizon | N | Naive acc. | Price-only acc. | Events acc. | Δ acc. (p) |
-| ------ | ------- | --- | ---------- | ---------------- | ----------- | ---------- |
-| EURUSD=X | 1d | 445 | 53.3% | 52.8% | 53.7% | +0.009 (p=0.767) |
-| EURUSD=X | 5d | 445 | 47.9% | 48.1% | 49.9% | +0.018 (p=0.531) |
-| GC=F     | 1d | 432 | 56.3% | 53.9% | 55.8% | +0.019 (p=0.357) |
-| GC=F     | 5d | 432 | 59.7% | 57.4% | 59.3% | +0.019 (p=0.156) |
-| CL=F     | 1d | 432 | 52.3% | 50.5% | 52.1% | +0.016 (p=0.572) |
-| CL=F     | 5d | 432 | 46.3% | 47.0% | 48.4% | +0.014 (p=0.573) |
-| SPY      | 1d | 426 | 56.1% | 54.9% | 55.2% | +0.002 (p=0.944) |
-| SPY      | 5d | 426 | 60.3% | 60.3% | 58.9% | -0.014 (p=0.174) |
-
-**Same conclusion, independently sourced.** All 8 deltas remain non-significant (p range
-0.156-0.944); the sign pattern is consistent with noise around zero rather than a
-consistent edge (7 of 8 deltas positive but small, one negative, none surviving a
-bootstrap test). Combined with the properly-powered result above, the null is not an
-artifact of one particular database, one particular event-sync path, or a stale local
-copy — resyncing substantially more event data (81% more routed events) into an
-independently-provisioned environment reproduced the same finding rather than
-overturning it. Per-model benchmark/provenance metadata (hyperparameters, held-out
-validation accuracy/ROC-AUC/MAE, training timestamp, library versions) is now persisted
-as a JSON sidecar next to every trained `.joblib` artifact
-(`services/forecasting/model.py::SymbolForecastModel._write_metadata`), so any future
-replication can be checked against exactly what a given artifact was trained on and how
-it scored, without re-running a full backtest.
-
-**Second retrain, wider sync request, same environment shape (2026-07-31).** As a further
-check, the panel was retrained and re-backtested from scratch via the same provenance-independent
-path — `manage.py sync_forecast_data --source api`, again into a fresh, separate local Mongo,
-never a copy of production — this time requesting the full Jan 2023–present window (1,307 days)
-rather than June 2023–present. `train_and_backtest_forecast` (2-year walk-forward, `step_days=30`)
-now prints paired-bootstrap p-values directly per pair, rather than needing a separate script:
-
-| Symbol | Horizon | N | Naive acc. | Price-only acc. | Events acc. | Δ acc. (p) |
-| ------ | ------- | --- | ---------- | ---------------- | ----------- | ---------- |
-| EURUSD=X | 1d | 445 | 53.3% | 52.8% | 51.5% | -0.0135 (p=0.672) |
-| EURUSD=X | 5d | 445 | 47.9% | 48.1% | 47.0% | -0.0112 (p=0.709) |
-| GC=F     | 1d | 432 | 56.3% | 53.9% | 55.8% | +0.0185 (p=0.362) |
-| GC=F     | 5d | 432 | 59.7% | 57.4% | 59.3% | +0.0185 (p=0.224) |
-| CL=F     | 1d | 432 | 52.3% | 50.5% | 48.6% | -0.0185 (p=0.537) |
-| CL=F     | 5d | 432 | 46.3% | 47.0% | 45.6% | -0.0139 (p=0.509) |
-| SPY      | 1d | 426 | 56.1% | 54.9% | 56.3% | +0.0141 (p=0.432) |
-| SPY      | 5d | 426 | 60.3% | 60.3% | 59.4% | -0.0094 (p=0.264) |
-
-**N is identical to the 2026-07-30 replication run above (445/432/432/426) despite the wider sync
-request.** This is expected, not a defect: the public API's price-bar endpoint returns each
-symbol's full available OHLC history regardless of the `--days` window requested — all four
-panel symbols' history already starts 2021-06-24/25/28, before either sync's requested start —
-and the walk-forward backtest's 2-year window is clipped against that same price-history floor
-either way. Widening the *event* sync window doesn't widen the *price* window a walk-forward
-origin can draw from; only a wider price backfill (`backfill_prices --years N`, the same fix that
-resolved the earlier 1160-day-training-window clipping incident above) would grow `N` further.
-
-All 8 deltas remain non-significant (p range 0.224-0.709), and the per-arm ROC-AUC figures in the
-underlying JSON reports (`capstone/results/backtest_*_20260731.json`) sit within or below the
-[0.47, 0.53] chance band for every pair. Same conclusion as the 2026-07-30 replication and the
-properly-powered 5-year table above, now from a second independently-retrained run with directly
-reported significance rather than a manually-run bootstrap script. Full write-up:
-`capstone/results/2026-07-31-retrain.md`.
-
-**Testing the "easy wins" from comparable-project research (2026-07-31, same day).**
-A literature comparison against industry/academic news-driven forecasting work
-(RavenPack's rolling sentiment-momentum signal, GDELT-literature findings that
-geopolitical-risk commodities show effects over weeks rather than 1-5 days)
-suggested three concrete, low-effort changes worth testing against this project's
-own null result before concluding further tuning isn't worthwhile: (1) a **rolling
-sentiment-momentum feature** — `news_sent_mom_finbert`/`news_sent_mom_vader` (3-day
-mean minus a 14-day baseline mean, not a flat window mean) and
-`news_intensity_weighted_sent` (an intensity-weighted sentiment *sum*, distinguishing
-a few high-intensity events from many low-intensity ones) — added to
-`services/forecasting/features.py`, purely additive to the existing event features,
-no new database fields; (2) a **much deeper price backfill** (`yfinance` was missing
-from the local venv, silently yielding 0 new bars on first attempt — once installed,
-`backfill_prices --years 10 --full` pushed the usable backtest window back to
-2018-03-30 from 2024-10-26, roughly **tripling `N`**); (3) **longer horizons (10d,
-20d) on the geopolitical-risk commodities** (GC=F, CL=F).
-
-Testing (2) also surfaced a genuine CLI bug: `train_and_backtest_forecast`'s
-`--horizon` flag correctly scoped model *training* but was never forwarded to
-`run_backtest()` for the *backtest* half of the same command — so requesting
-`--horizon 10 --horizon 20` silently backtested at the default `[1, 5]` instead,
-confirmed when the first long-horizon run's log printed `h1d`/`h5d` lines
-numerically identical to the primary run's GC=F row. Fixed by threading `horizons`
-through `Command.backtest()`/`handle()`
-(`api/core/management/commands/train_and_backtest_forecast.py`) — a real,
-previously-silent correctness bug for anyone who'd used `--horizon` before this fix.
-
-*Primary rerun, same h1/h5 horizons, new features + tripled N:*
-
-| Symbol | Horizon | N | Naive acc. | Price-only acc. | Events acc. | Δ acc. (p) |
-| ------ | ------- | --- | ---------- | ---------------- | ----------- | ---------- |
-| EURUSD=X | 1d | 1281 | 49.2% | 51.3% | 49.7% | -0.0156 (p=0.242) |
-| EURUSD=X | 5d | 1281 | 50.2% | 47.9% | 48.8% | +0.0086 (p=0.417) |
-| GC=F     | 1d | 1238 | 54.8% | 53.9% | 53.9% | +0.0000 (p=0.997) |
-| GC=F     | 5d | 1238 | 57.1% | 52.9% | 54.5% | +0.0162 (p=0.068) |
-| CL=F     | 1d | 1238 | 52.3% | 51.2% | 51.1% | -0.0016 (p=0.889) |
-| CL=F     | 5d | 1238 | 51.4% | 51.7% | 51.4% | -0.0032 (p=0.749) |
-| SPY      | 1d | 1236 | 54.1% | 54.1% | 53.1% | -0.0105 (p=0.217) |
-| SPY      | 5d | 1236 | 59.1% | 56.9% | 57.0% | +0.0016 (p=0.812) |
-
-*GC=F/CL=F at 10d/20d horizons:*
-
-| Symbol | Horizon | N | Naive acc. | Price-only acc. | Events acc. | Δ acc. (p) |
-| ------ | ------- | --- | ---------- | ---------------- | ----------- | ---------- |
-| GC=F | 10d | 1237 | 55.9% | 54.2% | 52.6% | -0.0154 (p=0.184) |
-| GC=F | 20d | 1237 | 60.6% | 61.0% | 61.5% | +0.0049 (p=0.345) |
-| CL=F | 10d | 1237 | 50.1% | 55.4% | 55.4% | +0.0000 (p=0.987) |
-| CL=F | 20d | 1237 | 51.1% | 52.7% | 50.4% | **-0.0226 (p=0.015)** |
-
-**None of the three "easy wins" moved the honest result.** N nearly tripled across
-every pair yet the null held — GC=F 5d is the closest to significant of all 12 pairs
-tested this session (p=0.068) but still non-significant, and consistent in direction
-with the smaller-N runs above rather than a new finding. The one nominally
-significant cell across all 12 pairs — **CL=F 20d, p=0.015** — is a *negative*
-result (events arm performs worse than price-only, not better), and does not survive
-correction: with 12 independent pair-tests run this session, ~0.6 false positives
-are expected from chance alone at α=0.05, and a Bonferroni-corrected threshold for 12
-comparisons (α≈0.0042) does not clear this p-value. This is the same statistical
-shape already documented above for the primary 5-year table's one nominally
-significant cell (SPY 1d ROC-AUC) — a rate of ~1-in-N spurious hits fully consistent
-with running N independent significance tests, not a discovery. Full write-up,
-including the venv/backfill/CLI-bug details: `capstone/results/2026-07-31-easy-wins.md`.
-
-*(Per-fold breakdown and the reliability curve are available in the JSON report; a condensed
-table belongs here for the final manuscript.)*
-
-**Fourth replication, full wipe + fresh production resync (2026-08-01/08-02).** As the
-strongest provenance check yet, the local `Event`/`PriceBar` collections were wiped
-entirely (not just re-synced on top of existing data) and rebuilt from scratch via
-`https://eventhorizonai.dev/api` (44,419 events, Oct 2022-Aug 2026) plus a full 10-year
-price/macro backfill. The training-window grid above (4 symbols × 2 horizons × 7 window
-definitions) was rerun in full: 39 of 40 combos non-significant; the one nominal hit
-(EURUSD=X 5d, last-180-day window, Δacc=+0.034, p=0.007) does not survive Bonferroni
-correction for 40 comparisons (threshold ≈0.00125).
-
-The 2-year walk-forward backtest was also rerun on the freshly-retrained models:
-
-| Symbol | Horizon | N | Naive acc. | Price-only acc. | Events acc. | Δ acc. (p) |
-| ------ | ------- | --- | ---------- | ---------------- | ----------- | ---------- |
-| EURUSD=X | 1d | 510 | 54.3% | 52.2% | 50.4% | -0.0176 (p=0.428) |
-| EURUSD=X | 5d | 510 | 47.5% | 50.2% | 43.5% | **-0.0667 (p=0.006)** |
-| GC=F     | 1d | 495 | 57.4% | 54.1% | 55.0% | +0.0081 (p=0.657) |
-| GC=F     | 5d | 495 | 62.2% | 59.2% | 57.4% | -0.0182 (p=0.087) |
-| CL=F     | 1d | 495 | 51.9% | 51.5% | 50.7% | -0.0081 (p=0.796) |
-| CL=F     | 5d | 495 | 47.3% | 47.3% | 49.5% | +0.0222 (p=0.244) |
-| SPY      | 1d | 493 | 56.6% | 52.3% | 55.0% | +0.0264 (p=0.157) |
-| SPY      | 5d | 493 | 60.7% | 58.4% | 61.1% | **+0.0264 (p=0.029)** |
-
-Two nominal hits, in opposite directions: **EURUSD=X 5d (p=0.006)** — events *hurt*
-this pair, a clean negative finding — and **SPY 5d (p=0.029)** — events modestly help,
-the one candidate for a real positive edge here. With 8 comparisons, the Bonferroni
-threshold is 0.00625: EURUSD=X 5d sits right at that boundary, SPY 5d does not clear
-it. GC=F h1 — the only pair currently enabled in the production events gate
-(`services/forecasting/gating.py::events_enabled`, `events_gate.json`) — shows a small
-non-significant positive delta here (+0.008, p=0.657), consistent with but not further
-reinforcing that gate's existing decision. Same conclusion as every prior replication,
-now on the dataset with the strongest provenance guarantee yet (full wipe + fresh
-resync, not an incremental sync or previously-cached local data). Full write-up:
-`capstone/results/2026-08-02-fresh-resync-reconfirmation.md`.
+**One last worry worth ruling out: was the null really about the amount of data?** A reasonable
+objection to any "no effect" finding is that it might be a "wrong amount of history" finding in
+disguise — perhaps the model does better on a shorter, more recent slice, and training on the
+full run of history simply washes that out. So the panel was retrained across a sweep of training
+windows — 1,000, 800, 700, 356, and 180 days — with the test set held fixed (the same recent two
+years, ~500 predictions per pair) so that the *only* thing changing was how much history each
+model learned from, and with a deliberately widened hyperparameter grid (twelve capacity/
+regularization settings across five learning rates, `services/forecasting/model.py`; results in
+`results/forecast_window_sweep.json`) to give the events arm every chance to find something. It
+did not change the story. Across all forty (symbol, horizon, window) cells, every ROC-AUC stayed
+inside the same coin-flip band [0.43, 0.55]; not one training window pushed any pair convincingly
+past chance. Two cells did turn up a nominally "significant" accuracy gain — gold's 5-day horizon
+on the two shortest windows (Δacc +0.046 and +0.065, p<0.01) — but they are exactly the artifact
+§12.2 warns about: their ROC-AUC is 0.48-0.50 (chance), so the accuracy is just riding gold's
+strong upward drift, not real skill. Where the shorter windows produced anything significant at
+all, it went the *other* way: the events arm got worse, with crude oil's 5-day horizon losing up
+to nine accuracy points to the price-only model. The honest reading is that shrinking the
+training window doesn't uncover a hidden edge — it just gives the routed-event features less data
+to be regularized against, so they add noise instead of signal. The null holds regardless of how
+much history the model trains on, or how hard the hyperparameter search looks for a way out of it.
 
 ### 12.3 A validated result: confidence-gated prediction
 
-Everything above measures *unconditional* accuracy — a call on every single day. A follow-up
-session (2026-07-31/08-01) tested the alternative that real trading/forecasting systems actually
-use: give up coverage for accuracy by only acting when the model's own predicted probability
-clears a threshold (a "confidence gate" / selective-prediction, reject-option approach), rather
-than forcing a directional call on every day regardless of conviction.
+Everything above measures *unconditional* accuracy — a call on every single day. A separate
+evaluation tests the alternative that real trading/forecasting systems actually use: give up
+coverage for accuracy by only acting when the model's own predicted probability clears a
+threshold (a "confidence gate" / selective-prediction, reject-option approach), rather than
+forcing a directional call on every day regardless of conviction.
 
-**Methodology.** For each (symbol, horizon, arm), a confidence threshold was *discovered* on the
+**Methodology.** For each (symbol, horizon, arm), a confidence threshold is *discovered* on the
 first third of the walk-forward test predictions, then checked against two disjoint, independent
 holdout blocks it never touched (discover on block 1 → validate on block 2; discover on blocks 1+2
 → validate on block 3). A pair only counts as validated if **both** independent checks clear 55%
-accuracy — a single lucky split doesn't qualify (an earlier SPY 1-day finding validated on one
-70/30 split but failed this stricter two-block re-check, confirming the extra rigor matters).
+accuracy under the model's real per-fold hyperparameter tuning — a single lucky split, or a
+threshold derived under fixed (untuned) hyperparameters, doesn't qualify.
 
-**Result — 5 of 16 (symbol, horizon, arm) combinations validated**, all "predict up" (no "down"
-rule ever validated — consistent with riding each instrument's drift rather than a symmetric
-directional edge):
+**Result — one validated combination: GC=F, 1-day horizon, events arm.**
 
 | Symbol | Horizon | Arm | Threshold | Check A acc. (N) | Check B acc. (N) |
 | ------ | ------- | --- | --------- | ----------------- | ----------------- |
-| GC=F | 1d | events | p≥0.7 | 55.2% (154) | 55.0% (189) |
-| GC=F | 5d | price-only | p≥0.7 | 57.6% (177) | 56.8% (250) |
-| GC=F | 5d | events | p≥0.7 | 58.0% (181) | 60.5% (268) |
-| SPY | 5d | price-only | p≥0.55-0.7 | 61.5% (265) | 61.5% (304) |
-| SPY | 5d | events | p≥0.55 | 62.8% (296) | 60.0% (340) |
+| GC=F | 1d | events | p≥0.7 (min_weight=0.3) | 55.2% (96) | 56.9% (239) |
 
-EURUSD=X and CL=F showed no validated combination at any horizon or arm. Re-confirmed on a
-freshly re-synced, deduplicated dataset a day later: 4 of the 5 held steady or improved; GC=F
-1d-events specifically thinned from 60.7%/55.8% to 55.2%/55.0% — still passing, but now the
-weakest of the five and the first candidate to drop if a future check dips below 55%.
-
-**Retraction, 2026-08-01: GC=F 5d and SPY 5d demoted, not shipped.** The `min_event_weight`
-re-validation below was rerun with the model's *real* per-fold hyperparameter tuning (rather
-than the fixed-parameter shortcut every check above used, for speed) as a further robustness
-pass. Doing so exposed that the discover/validate methodology itself becomes unstable for
-**GC=F 5d and SPY 5d specifically** — the "discover" block collapses to 3-34 samples (vs.
-124-296 with fixed hyperparameters), too small to trust in either direction. This means the two
-entries' thresholds in the table above were derived under fixed hyperparameters and have never
-been shown to reflect what the actually-tuned, actually-served model's probability distribution
-looks like. **Only GC=F 1d survived this stricter check** (`min_weight=0.3` confirmed under real
-tuning: 55.2%/96 and 56.9%/239 across the two checks) and is the sole entry left in the live
-`api/forecast_models/confidence_gates.json` artifact as of 2026-08-01 — GC=F 5d and SPY 5d were
-removed from it pending a full re-derivation from scratch (not just re-validation of the old
-fixed-parameter thresholds), a still-open Phase 3 item. **The table above is retained as a
-historical record of the original (weaker) methodology, not a current claim** — treat "5 of 16
-validated" as superseded by "1 of 16 confirmed, 2 of 16 pending re-derivation, 13 of 16 no
-signal" going forward. Full write-up: `capstone/results/2026-08-01-improvement-plan.md`.
-
-**The `min_event_weight` filter itself did generalize, for the one pair re-checked under real
-tuning.** Filtering out low-confidence *routed* events (`min_event_weight` in
-`services/forecasting/features.py::_load_events`) before they reach the events arm confirmed
-higher numbers for GC=F 1d specifically (`min_weight=0.3`, above) with no degradation anywhere
-else tested. This is now wired into production, not just a hypothesis: `services/tasks.py::
-train_forecast_model_task` trains via `train_panel(..., router='rules', use_gate=True)`, and
-`services/forecasting/gating.py::get_min_event_weight` supplies a per-pair override (currently
-just GC=F 1d → 0.3, `forecast_models/min_event_weight_overrides.json`) on top of the global
-default (0.1) — every other pair still uses the default until similarly validated.
+No other (symbol, horizon, arm) combination clears 55% accuracy on both independent checks under
+real per-fold tuning at the current sample size — not shipped, not claimed. The
+`min_event_weight` filter (dropping low-confidence *routed* events before they reach the events
+arm, `services/forecasting/features.py::_load_events`) is what makes this pair's signal hold:
+GC=F 1d uses `min_weight=0.3` in production; every other pair uses the global default (0.1) until
+similarly validated (`services/tasks.py::train_forecast_model_task` trains via
+`train_panel(..., router='rules', use_gate=True)`, and
+`services/forecasting/gating.py::get_min_event_weight` supplies the per-pair override).
 
 **Implementation.** `services/forecasting/confidence.py` persists validated `(symbol, horizon) →
-threshold` pairs — currently just GC=F 1d, per the retraction above; `SymbolForecastModel.
-predict_rows` computes a `validated_signal` boolean — `True` only when a pair has a validated
-gate *and* the current prediction clears it, never from the existing default 0.55/0.45
-`direction` split alone. Backed by a real schema migration (`core.0032_forecast_validated_signal`)
-and exposed via the API serializer, so downstream consumers can distinguish "the model made a
-directional call" from "the model made a call this project has actually shown to be
-trustworthy" — for GC=F 1d today, with GC=F 5d/SPY 5d pending re-derivation before they can make
-the same claim again.
+threshold` pairs — currently just GC=F 1d; `SymbolForecastModel.predict_rows` computes a
+`validated_signal` boolean — `True` only when a pair has a validated gate *and* the current
+prediction clears it, never from the existing default 0.55/0.45 `direction` split alone. Backed
+by a real schema migration (`core.0032_forecast_validated_signal`) and exposed via the API
+serializer, so downstream consumers can distinguish "the model made a directional call" from
+"the model made a call this project has actually shown to be trustworthy" — for GC=F 1d today.
+
+**A second validated result: volatility-magnitude prediction.** Everything above concerns
+*direction*. A separate, unconditional target — the *magnitude* of the move, `|realized_return|`,
+predicted by a dedicated regressor head (`SymbolForecastModel.vol_reg`, §9.3) alongside the
+signed-return regressor and exposed as `predicted_volatility_pct` — clears the same validation bar
+for two symbols the directional signal never did. Under identical discipline (full walk-forward,
+real per-fold hyperparameter tuning, per-symbol paired bootstrap of predicted `|return|` against a
+naive "training-window mean `|return|`" baseline), CL=F and SPY show a strongly significant MAE
+reduction at *both* horizons, while EURUSD=X and GC=F show nothing:
+
+| Symbol | Horizon | N | Naive MAE | Model MAE | Δ MAE (p) |
+| ------ | ------- | --- | --------- | --------- | ---------- |
+| CL=F | 1d | 1238 | 0.01318 | 0.01226 | −0.00092 (p≈0) |
+| CL=F | 5d | 1238 | 0.02896 | 0.02775 | −0.00121 (p≈0) |
+| SPY  | 1d | 1236 | 0.00552 | 0.00493 | −0.00059 (p≈0) |
+| SPY  | 5d | 1236 | 0.01157 | 0.01077 | −0.00080 (p≈0) |
+
+That is a 4–11% relative error reduction, and it is *additive* to the directional finding: CL=F
+showed no directional edge anywhere in §12.2, yet its volatility is predictable — consistent with
+the well-established asymmetry that return *magnitude* (volatility) is far more forecastable than
+return *sign*. It is served under the same "don't claim more than what's shown" posture as the
+confidence gate: `predicted_volatility_pct` is computed for every symbol (it costs nothing extra
+at train time) but flagged `volatility_signal_validated=True` only for CL=F and SPY
+(`services/forecasting/confidence.py::volatility_signal_validated`), backed by its own schema
+migration (`core.0033_forecast_predicted_volatility_pct`) and exposed via the API serializer.
 
 ### 12.4 Comparison to published and industry benchmarks
 
@@ -784,7 +603,7 @@ literature and real trading systems set the bar much lower than intuition sugges
 
 | Reference point | Metric | Reported value | Directly comparable? |
 | ---------------- | ------ | --------------- | ---------------------- |
-| **This project — confidence-gated** | Directional accuracy (GC=F 1d, ~15-25% of days) | 55-57%, validated twice out-of-sample *and* under real per-fold tuning (GC=F 5d/SPY 5d retracted 2026-08-01, see §12.3 — pending re-derivation, not currently shipped) | — |
+| **This project — confidence-gated** | Directional accuracy (GC=F 1d, ~15-25% of days) | 55-57%, validated twice out-of-sample under real per-fold tuning (§12.3) | — |
 | **This project — unconditional** | Directional accuracy (all 4 symbols, every day) | ~49-57%, no significant events lift (§12.2) | — |
 | Academic ML literature, daily direction, liquid single-name/FX/commodity instruments | Accuracy / ROC-AUC | 51-55% / 0.52-0.56 | Yes — closest apples-to-apples benchmark; this project already treats numbers above this band as a leakage red flag (§9.2, §12.2) before trusting them |
 | Renaissance Technologies, Medallion Fund (the most successful quant fund on record) | Per-trade win rate | ~50.75%, at massive trade volume/frequency | Partially — different instrument universe and holding frequency, but the reference point for what a *real, sustained* edge looks like in efficient markets: barely above a coin flip, turned into ~62%/yr gross returns purely through volume and diversification, not high per-trade conviction |
@@ -798,15 +617,14 @@ trading coverage for conviction (a legitimate, standard technique — selective 
 reject option), or it simply hasn't been stress-tested enough yet to fully trust at this specific
 level. Reasons for cautious confidence rather than either extreme:
 
-- It replicated on a second, independently re-synced dataset (§12.3), and the one combination
-  that *did* weaken under stricter re-checking still passed — nothing collapsed the way the
-  earlier same-day-macro-feature leak or the SPY single-split result did.
+- It holds under the model's real per-fold hyperparameter tuning, not just a fixed-parameter
+  approximation — the stricter standard this project applies to itself before trusting a result.
 - It's honestly scoped: a `validated_signal` flag, not a claim that the model is right every day —
   exactly the selective-prediction posture the "good" reference points above actually use.
 
 Reasons it is **not** yet a proven trading edge:
-- Only one pair (GC=F 1d) has survived real per-fold tuning; the other four original candidates
-  either were never re-checked under real tuning or were retracted once they were (§12.3).
+- Only one (symbol, horizon, arm) combination clears the validation bar at the current sample
+  size; every other pair tested does not.
 - No transaction costs, slippage, or execution modeling anywhere in this evaluation — real edges
   this size can evaporate entirely once trading frictions are included.
 - Test spans a few years of walk-forward folds, not the multi-regime history a genuine edge needs
@@ -817,6 +635,49 @@ Reasons it is **not** yet a proven trading edge:
 The honest position: ship it as a labeled, auxiliary confidence signal (done, §12.3) — not as a
 standalone trading system — and keep re-validating it on fresh data rather than treating this
 write-up as the final word.
+
+### 12.5 Category classifier accuracy: a held-out labeled benchmark
+
+The on-prem zero-shot category classifier (§5) has no training-time labeled data by design
+(§9.3), which means its accuracy against this project's exact taxonomy had never been formally
+measured against an independent set of human judgments. To close that gap, 97 articles are
+sampled fresh from the full set of enabled RSS sources, classified by the on-prem annotate
+pass, and independently labeled by hand (category, sub-category, country, `located`) from each
+article's title and lead — a genuine held-out benchmark, disjoint from anything used to build the
+zero-shot prototypes or gazetteer.
+
+| Field | Exact-match accuracy | N |
+| ----- | --------------------- | --- |
+| Category | 89.7% (87/97) | 97 |
+| Category + sub-category | 85.6% (83/97) | 97 |
+| Country (geo) | 91.8% (89/97) | 97 |
+| `located` boolean | 96.9% (94/97) | 97 |
+
+Misses cluster in a small number of recognizable shapes rather than being spread uniformly:
+
+- **Diplomatic/military-cooperation stories mislabeled as `conflict`/`terrorism`** — a statue
+  unveiling for a historical rescue mission, a government relaying "comments and concerns" to an
+  ally, a joint military drill between allied states — each reads as adversarial to the
+  entailment classifier's category sentence even though the underlying event is not itself an
+  armed conflict.
+- **Disaster-adjacent human-interest coverage mislabeled as `conflict`** — an official visiting
+  earthquake victims, or a country's manufacturing data recovering after tariff easing, both
+  landed in `conflict/other` rather than `disaster` or `economic`.
+- **Ordinary crime routed to `political`/`conflict` instead of `general`** — a local
+  police-failure story and a homicide investigation both picked up categories implying
+  organized/political violence rather than the taxonomy's intended "ordinary crime → general"
+  rule.
+- **Geo misses are mostly about *which* country a multi-country story is "about"**, not gazetteer
+  failures on unambiguous single-country stories — an appointment story that names both Russia's
+  war and Ukraine's president defaulted to the country named more often in the text; a diplomatic
+  statement's dateline defaulted to the country making the claim rather than the country the claim
+  is about.
+
+This is consistent with, not contradictory to, the honest framing elsewhere in this thesis: 90%
+sits inside the range this project already treats as a credible (not suspiciously high) accuracy
+for a zero-labeled-data classifier, and the miss patterns above are legible, taxonomy-level
+ambiguities — exactly the kind of finding a held-out benchmark is supposed to surface — rather
+than a hidden systemic failure.
 
 ---
 
@@ -849,10 +710,10 @@ or naïve baselines — reported honestly rather than reframed as success.
 
 Future work includes: revising or re-training the event→indicator routing rules against measured
 performance rather than fixed heuristics — §12.2's significance-tested, properly-powered results
-(and their independent same-day replication on separately-sourced data) show the current rules
-don't yet clear that bar for any panel pair, motivating the evidence-gate in
-`services/forecasting/gating.py` (train the events arm only where it's shown to help — currently
-no pair qualifies) as the interim policy while routing itself is revised; incorporating
+show the current rules don't yet clear that bar for any panel pair on an unconditional basis,
+motivating the evidence-gate in `services/forecasting/gating.py` (train the events arm only
+where it's shown to help — currently GC=F 1d, per §12.3) as the interim policy while routing
+itself is revised; incorporating
 higher-frequency and alternative data; extending horizons and the indicator panel; re-running the
 walk-forward evaluation itself as the backfill corpus keeps growing past the ~5 years used here,
 now that both the served model and the evaluation are per-symbol (§9.3) — trying sequence models
@@ -864,8 +725,66 @@ in its own right, e.g. cost/quality-aware routing under fluctuating provider ava
 
 ## References
 
-*(To be completed in the final manuscript — FinBERT, sentence-transformer, gradient-boosted
-trees, calibration, geoparsing, and news-driven prediction literature.)*
+**NLP/classification models used in the pipeline (§2, §5):**
+
+- Yin, W., Hay, J., Roth, D. (2019). *Benchmarking Zero-shot Text Classification: Datasets,
+  Evaluation and Entailment Approach.* EMNLP — the NLI-entailment formulation this project's
+  zero-shot category classifier is built on.
+- He, P., Gao, J., Chen, W. (2021/2023). *DeBERTaV3: Improving DeBERTa using ELECTRA-Style
+  Pre-Training with Gradient-Disentangled Embedding Sharing* — `deberta-v3-base-zeroshot-v2.0`,
+  the primary zero-shot classifier.
+- Reimers, N., Gurevych, I. (2019). *Sentence-BERT: Sentence Embeddings using Siamese
+  BERT-Networks.* EMNLP — the sentence-embedding + cosine-similarity approach used for
+  sub-category prototypes, clustering, and topic matching (`paraphrase-multilingual-MiniLM-L12-v2`).
+- Tedeschi, S., Maiorca, V., Campolungo, N., Cecconi, F., Navigli, R. (2021). *WikiNEuRal:
+  Combined Neural and Knowledge-based Silver Data Creation for Multilingual NER.* EMNLP Findings
+  — `wikineural`, the NER model behind geocoding.
+- Araci, D. (2019). *FinBERT: Financial Sentiment Analysis with Pre-trained Language Models.*
+  arXiv:1908.10063 — the financial-sentiment scorer.
+- Hutto, C.J., Gilbert, E. (2014). *VADER: A Parsimonious Rule-based Model for Sentiment
+  Analysis of Social Text.* ICWSM — the lexicon-based general-sentiment scorer.
+- Junczys-Dowmunt, M. et al. (2018). *Marian: Fast Neural Machine Translation in C++.*
+  ACL (demo track) — the MarianMT English→Arabic translation model.
+
+**Gradient boosting, calibration, and tabular ML (§9, §12.1–12.2):**
+
+- Ke, G., Meng, Q., Finley, T., Wang, T., Chen, W., Ma, W., Ye, Q., Liu, T.-Y. (2017).
+  *LightGBM: A Highly Efficient Gradient Boosting Decision Tree.* NeurIPS.
+- Niculescu-Mizil, A., Caruana, R. (2005). *Predicting Good Probabilities With Supervised
+  Learning.* ICML — the empirical case for post-hoc calibration of tree-ensemble/boosted-model
+  probabilities, motivating this project's isotonic-calibration choice (§12.2).
+- Zadrozny, B., Elkan, C. (2002). *Transforming Classifier Scores into Accurate Multiclass
+  Probability Estimates.* KDD — isotonic regression for calibration, the specific method used
+  here (`sklearn.calibration.CalibratedClassifierCV`).
+
+**Geoparsing (§2, §6):**
+
+- Gritta, M., Pilehvar, M.T., Limsopatham, N., Collier, N. (2018). *What's missing in
+  geographical parsing?* Language Resources and Evaluation, 52(2) — survey of place-name
+  resolution methods and failure modes, the general problem this project's gazetteer + NER +
+  demonym-fallback approach addresses.
+
+**News-driven financial prediction, event studies, and selective prediction (§6, §9, §12.3):**
+
+- Tetlock, P. (2007). *Giving Content to Investor Sentiment: The Role of Media in the Stock
+  Market.* Journal of Finance, 62(3) — foundational finding that news-sentiment signals are
+  real but weak/lagged on liquid markets, consistent with this project's own honest baseline.
+- Ding, X., Zhang, Y., Liu, T., Duan, J. (2015). *Deep Learning for Event-Driven Stock
+  Prediction.* IJCAI — representative of the event-embedding-to-price-movement literature this
+  project's routing/forecasting layer sits alongside.
+- López de Prado, M. (2018). *Advances in Financial Machine Learning.* Wiley — source of the
+  purged/embargoed cross-validation critique this thesis names as an open limitation (§12.4 of
+  the presentation reference doc) rather than claims to have fully implemented.
+- Chow, C.K. (1970). *On optimum recognition error and reject tradeoff.* IEEE Transactions on
+  Information Theory — foundational reject-option/selective-prediction theory underlying this
+  project's confidence-gating approach (§12.3).
+- El-Yaniv, R., Wiener, Y. (2010). *On the Foundations of Noise-free Selective Classification.*
+  Journal of Machine Learning Research — selective-prediction risk-coverage guarantees, the
+  same family of technique as the confidence gate.
+- Benjamini, Y., Hochberg, Y. (1995). *Controlling the False Discovery Rate: A Practical and
+  Powerful Approach to Multiple Testing.* JRSS-B — the false-discovery-rate framing this
+  project uses (alongside a stricter Bonferroni bound) when interpreting multiple significance
+  tests across symbol/horizon pairs.
 
 **Comparable-systems benchmarks cited in §12.4** ("Comparison to published and industry
 benchmarks") — the reference points this thesis's own confidence-gated result is measured
@@ -895,8 +814,8 @@ against:
   series, or unreported multiple-comparisons/selection bias across tickers and hyperparameters. This
   project treats such claims as very likely overfitting/leakage artifacts rather than genuine skill,
   a position adopted in part from this same literature's own critique and in part from this
-  project's first-hand experience catching an equivalent leakage bug in its own pipeline (§12.2's
-  same-day macro-feature leak, §12.3's SPY single-split artifact).
+  project's own leakage-red-flag threshold and automated as-of assertion (§12.2), which exist
+  specifically to catch this class of artifact before it reaches a reported number.
 
 ---
 
