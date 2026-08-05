@@ -73,12 +73,20 @@ class SymbolForecastModel:
     # (classifier + regressor) x panel size x horizons is already dozens of
     # small LightGBM fits per full training run.
     _PARAM_GRID = [
+        # High-capacity tier — headroom above the previous num_leaves=31 top, so
+        # the grid can actually reach a more expressive fit on the symbols/arms
+        # where the validation split rewards it, instead of capping there.
+        {'num_leaves': 63, 'min_child_samples': 20, 'reg_alpha': 0.0, 'reg_lambda': 0.0},
+        {'num_leaves': 63, 'min_child_samples': 40, 'reg_alpha': 0.1, 'reg_lambda': 0.1},
         {'num_leaves': 31, 'min_child_samples': 20, 'reg_alpha': 0.0, 'reg_lambda': 0.0},
+        {'num_leaves': 31, 'min_child_samples': 40, 'reg_alpha': 0.1, 'reg_lambda': 0.1},
         {'num_leaves': 15, 'min_child_samples': 20, 'reg_alpha': 0.0, 'reg_lambda': 0.0},
         {'num_leaves': 15, 'min_child_samples': 40, 'reg_alpha': 0.1, 'reg_lambda': 0.1},
+        {'num_leaves': 15, 'min_child_samples': 60, 'reg_alpha': 0.3, 'reg_lambda': 0.3},
         {'num_leaves': 7, 'min_child_samples': 20, 'reg_alpha': 0.1, 'reg_lambda': 0.1},
         {'num_leaves': 7, 'min_child_samples': 40, 'reg_alpha': 0.3, 'reg_lambda': 0.3},
         {'num_leaves': 7, 'min_child_samples': 60, 'reg_alpha': 0.5, 'reg_lambda': 0.5},
+        {'num_leaves': 5, 'min_child_samples': 60, 'reg_alpha': 0.5, 'reg_lambda': 0.5},
         # Extra low-capacity tier: with ~20 features over ~400 rows/symbol, the
         # panel's noisiest arm (price+events, see model.train()'s docstring)
         # needs headroom past num_leaves=7 to actually get picked when it's
@@ -90,7 +98,7 @@ class SymbolForecastModel:
     # rather than folded into it — every candidate below is tried at every
     # learning rate, so early stopping picks n_estimators for that combination
     # specifically instead of assuming one fixed step size fits every symbol.
-    _LEARNING_RATES = [0.03, 0.05, 0.08]
+    _LEARNING_RATES = [0.02, 0.03, 0.05, 0.08, 0.10]
     _TUNE_N_ESTIMATORS_CEILING = 500
     _TUNE_EARLY_STOPPING_ROUNDS = 30
     _SUBSAMPLE = 0.8

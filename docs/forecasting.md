@@ -52,9 +52,11 @@ flowchart TD
 
 The prediction panel is **DB-driven and configurable**: the source of truth is
 `MarketSymbol.is_forecast=True` (see [symbols.md](symbols.md)), read at runtime via
-`services.forecasting.routing.get_panel_symbols()`. The seeded default is the **5 base
-symbols**: `CL=F` (Oil), `GC=F` (Gold), `BTC-USD` (Bitcoin), `SPY`, `EURUSD=X` (EUR/USD).
-`PANEL_SYMBOLS` in `routing.py` is now only a fallback used when the table is empty.
+`services.forecasting.routing.get_panel_symbols()`. The seeded default is the **4 base
+symbols**: `CL=F` (Oil), `GC=F` (Gold), `SPY`, `EURUSD=X` (EUR/USD). `BTC-USD` (Bitcoin)
+is tracked and streamed but `is_forecast=False` (migration `0030`) — crypto volatility
+isn't news-driven the way the rest of the panel is. `_FALLBACK_PANEL` in
+`services/market_symbols.py` is the fallback used when the table is empty.
 Horizons: **1 trading day** and **5 trading days**.
 
 The deterministic router intersects every emitted symbol with the live panel, so rules

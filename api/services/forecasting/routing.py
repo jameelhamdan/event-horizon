@@ -43,15 +43,14 @@ def _location_matches(key: str, loc_lower: str, tokens: set[str]) -> bool:
 
 
 # ── Indicator panel ───────────────────────────────────────────────────────────
-# The forecasting target panel is now DB-driven (MarketSymbol.is_forecast). The
-# literal below is only a fallback when the table is empty/unreachable. Read the
+# The forecasting target panel is DB-driven (MarketSymbol.is_forecast). Read the
 # live panel via get_panel_symbols(); rules intersect their emitted symbols with it
-# so the router never emits a non-panel symbol.
-PANEL_SYMBOLS: list[str] = ['CL=F', 'GC=F', 'BTC-USD', 'SPY', 'EURUSD=X']
-
-
+# so the router never emits a non-panel symbol. The empty-table/unreachable fallback
+# is services.market_symbols._FALLBACK_PANEL (the single source of truth for the
+# seeded default, currently CL=F/GC=F/SPY/EURUSD=X — BTC-USD is is_forecast=False).
 def get_panel_symbols() -> list[str]:
-    """Live forecasting panel (MarketSymbol.is_forecast). Falls back to PANEL_SYMBOLS."""
+    """Live forecasting panel (MarketSymbol.is_forecast). Delegates to
+    services.market_symbols.get_panel_symbols (which owns the empty-table fallback)."""
     from services.market_symbols import get_panel_symbols as _gp
     return _gp()
 
