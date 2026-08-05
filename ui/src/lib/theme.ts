@@ -26,32 +26,34 @@ export const TEXT_SECONDARY = "#5a6371"
 export const TEXT_MUTED = "#6b7280"
 
 /* ── Accents ── */
-export const ACCENT = "#466cbc"
-export const ACCENT_SOFT = "#ecf0fa"
-export const ACCENT_BORDER = "#c2d0ec"
+export const ACCENT = "#1d7d5d"
+export const ACCENT_VIVID = "#39d09e"
+export const ACCENT_MID = "#26a077"
+export const ACCENT_SOFT = "#e6f1ed"
+export const ACCENT_BORDER = "#99c4b6"
 
 /* ── Market direction — hue is the datum here ── */
-export const UP = "#2b7c60"
-export const UP_SOFT = "#e6f3ee"
-export const UP_BORDER = "#b2d8c8"
-export const DOWN = "#c2423c"
-export const DOWN_SOFT = "#fbecea"
-export const DOWN_BORDER = "#eec4c1"
+export const UP = "#207f3c"
+export const UP_SOFT = "#e6f1ea"
+export const UP_BORDER = "#9bc5a7"
+export const DOWN = "#ca393e"
+export const DOWN_SOFT = "#f9e9ea"
+export const DOWN_BORDER = "#e7a6a8"
 export const FLAT = TEXT_MUTED
 
 /* ── Severity — green through amber to red, monotonic in darkness too ── */
-export const SEV_1 = "#2b7c60"
-export const SEV_2 = "#946618"
-export const SEV_3 = "#ab5825"
-export const SEV_4 = "#c2423c"
+export const SEV_1 = "#207f3c"
+export const SEV_2 = "#8a6a20"
+export const SEV_3 = "#a65c2a"
+export const SEV_4 = "#ca393e"
 
 /* ── Markers (see MapView + category.tsx) ── */
 export const MARKER_HALO = "rgba(255, 255, 255, 0.90)"
 export const MARKER_PLATE = "rgba(255, 255, 255, 0.93)"
 export const MARKER_SHADOW = "0 1px 2px rgba(28, 31, 36, 0.26)"
 export const MARKER_SHADOW_SELECTED = "0 1px 3px rgba(28, 31, 36, 0.30)"
-export const MARKER_GLOW_SELECTED = "0 0 5px rgba(70, 108, 188, 0.45)"
-export const MARKER_RING_SELECTED = "rgba(70, 108, 188, 0.28)"
+export const MARKER_GLOW_SELECTED = "0 0 5px rgba(41, 174, 129, 0.5)"
+export const MARKER_RING_SELECTED = "rgba(41, 174, 129, 0.34)"
 export const MARKER_BOX_SHADOW = "0 1px 3px rgba(28, 31, 36, 0.22)"
 
 /* ── Chart chrome — shared by the 7 Recharts surfaces ── */
@@ -60,7 +62,7 @@ export const CHART_AXIS = "#d8d5ce"
 export const CHART_TICK = "#6b7280"
 export const CHART_REF = "#c9c5bd"
 export const CHART_VOLUME = "#e9e6e0"
-export const CHART_FIT = "#946618"
+export const CHART_FIT = "#8a6a20"
 export const CHART_SERIES = ACCENT
 export const CHART_TOOLTIP_BORDER = "#dcd9d2"
 export const CHART_TOOLTIP_SHADOW = "0 6px 20px rgba(30, 33, 38, 0.10)"
@@ -90,10 +92,10 @@ export const TOOLTIP_PROPS = {
  * hues.
  */
 export const SERIES = {
-  spy: "#466cbc",
-  gold: "#946618",
-  oil: "#ab5825",
-  usd: "#2b7c60",
-  btc: "#7a5aa8",
-  vix: "#c2423c",
+  spy: "#356ccc",
+  gold: "#8a6a20",
+  oil: "#a65c2a",
+  usd: "#207f3c",
+  btc: "#b439b4",
+  vix: "#ca393e",
 } as const

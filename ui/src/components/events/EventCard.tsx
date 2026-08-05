@@ -149,7 +149,7 @@ export default function EventCard({ event, selected, onSelect, onTopicClick, onS
       <Button
         onClick={toggleArticles}
         variant="link"
-        className="h-auto p-0 text-[0.75rem] text-app-accent-blue"
+        className="h-auto p-0 text-[0.75rem] text-app-accent"
       >
         {loadingArticles ? t.loading : articles ? t.hideArticles : t.showArticles}
       </Button>
@@ -162,7 +162,7 @@ export default function EventCard({ event, selected, onSelect, onTopicClick, onS
                 href={a.source_url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="text-[0.82rem] text-app-accent-blue no-underline"
+                className="text-[0.82rem] text-app-accent no-underline"
               >
                 {pick(a as unknown as Record<string, unknown>, "title")}
               </a>

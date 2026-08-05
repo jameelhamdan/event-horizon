@@ -74,13 +74,13 @@ export default function SymbolBrowser({ onSelect, selectedSymbol }: SymbolBrowse
                     className={
                       "flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[0.7rem] transition-colors " +
                       (active
-                        ? "border-app-accent-blue bg-app-accent-blue/10"
+                        ? "border-app-accent bg-app-accent/10"
                         : "border-app-border hover:border-app-border-subtle")
                     }
                   >
                     <span className="font-mono font-semibold text-app-text-primary">{s.symbol}</span>
                     {s.is_forecast && (
-                      <span className="rounded bg-app-accent-blue/20 px-1 text-[0.55rem] font-semibold uppercase text-app-accent-blue">
+                      <span className="rounded bg-app-accent/20 px-1 text-[0.55rem] font-semibold uppercase text-app-accent">
                         ★
                       </span>
                     )}

@@ -75,7 +75,7 @@ function RangeSelector({
               className={
                 "px-2.5 py-1 text-[0.72rem] font-semibold transition-colors " +
                 (active
-                  ? "bg-app-accent-blue text-white"
+                  ? "bg-app-accent text-white"
                   : "text-app-text-muted hover:bg-app-border/40 hover:text-app-text-primary")
               }
             >

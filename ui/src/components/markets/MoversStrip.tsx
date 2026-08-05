@@ -70,7 +70,7 @@ export default function MoversStrip({ onSelect, selectedSymbol }: MoversStripPro
                   className={
                     "flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[0.7rem] transition-colors " +
                     (active
-                      ? "border-app-accent-blue bg-app-accent-blue/10"
+                      ? "border-app-accent bg-app-accent/10"
                       : "border-app-border hover:border-app-border-subtle")
                   }
                 >

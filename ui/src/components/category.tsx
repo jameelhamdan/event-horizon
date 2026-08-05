@@ -133,22 +133,23 @@ export function categoryShapeSvg(
 }
 
 /**
- * The original hue identities, re-tuned for a light ground. The dark theme's
- * values are too light to reuse here — #e0c852 is 1.9:1 on white and #52c8a0
- * is 2.1:1, so a badge label in them would be unreadable. These sit at
- * ~4.6-5.2:1: still clearly six different colours, dark enough to set text in.
- * Shape (see CATEGORY_SHAPE) remains a redundant second channel.
+ * The original hue identities re-mixed for a light ground at ~0.60 saturation.
+ * The dark theme's values are too light to reuse — #e0c852 is 1.9:1 on white
+ * and #52c8a0 is 2.1:1, so a badge label in them would be unreadable. These
+ * measure >=4.6:1 on both the page ground and card white, so the same value
+ * serves the marker fill and the badge label. Shape (see CATEGORY_SHAPE) is a
+ * redundant second channel for anyone who can't separate the hues.
  */
 export const CATEGORY_COLOR: Record<Category, string> = {
-  conflict: "#c2423c",
-  disaster: "#946618",
-  economic: "#2b7c60",
-  political: "#466cbc",
-  health: "#28778d",
+  conflict: "#ca393e",
+  disaster: "#8a6a20",
+  economic: "#207f3c",
+  political: "#356ccc",
+  health: "#21788e",
   general: "#6b6e73",
   // legacy
-  protest: "#a85920",
-  crime: "#9c4a9c",
+  protest: "#a65c2a",
+  crime: "#b439b4",
 }
 
 export function categoryColor(cat: string): string {

@@ -28,7 +28,7 @@
   --app-panel: #eae8e3;
   --app-surface: #fbfaf8;
   --app-card: #ffffff;
-  --app-card-selected: #f1f3f8;
+  --app-card-selected: #eef5f2;
   --app-card-hover: #f9f8f6;
 
   /* ── Borders (names inherited; -subtle is the strongest) ── */
@@ -50,39 +50,47 @@
   --app-text-dim: var(--app-text-muted);
 
   /* ── Accents ──────────────────────────────────────────────────────
-     The same hue families as the original dark theme, re-tuned for a light
-     ground. The dark values can't be reused directly: #e0c852 lands at 1.9:1
-     on white and #52c8a0 at 2.1:1, so they'd read as washed-out pastels.
-     These sit at ~4.6-5.2:1 — saturated enough to be colourful, dark enough
-     that a label in them is legible. */
-  --app-accent: #466cbc;
-  --app-accent-hover: #3a5a9e;
-  --app-accent-soft: #ecf0fa;
-  --app-accent-border: #c2d0ec;
-  --app-accent-ring: rgba(70, 108, 188, 0.3);
-  --app-accent-blue: var(--app-accent);
-  --app-accent-red: #c2423c;
-  --app-accent-green: #2b7c60;
-  --app-accent-orange: #ab5825;
-  --app-accent-purple: #7a5aa8;
-  --app-accent-cyan: #28778d;
+     The accent is the original mint (hue 160deg), kept as a three-step scale
+     rather than one value. The mint itself is 1.9:1 on this ground, so it can
+     never carry text; --app-accent-vivid holds it for fills, rings and marker
+     accents, --app-accent-mid for UI borders (3:1), and --app-accent for
+     anything with a label in it (4.6:1).
+
+     Category hues are the original families re-mixed for paper at ~0.60
+     saturation: vivid enough to read at a glance, short of neon. Every value
+     that can hold text measures >=4.6:1 on both the page ground and card white
+     (verified, not eyeballed). The -soft/-border companions are mixed toward
+     white rather than transparent, since a 13% tint over transparent is
+     imperceptible on #f6f5f2. */
+  --app-accent-vivid: #39d09e;
+  --app-accent-mid: #26a077;
+  --app-accent: #1d7d5d;
+  --app-accent-hover: #17654a;
+  --app-accent-soft: #e6f1ed;
+  --app-accent-border: #99c4b6;
+  --app-accent-ring: rgba(57, 208, 158, 0.38);
+  --app-accent-red: #ca393e;
+  --app-accent-green: #207f3c;
+  --app-accent-orange: #a65c2a;
+  --app-accent-purple: #b439b4;
+  --app-accent-cyan: #21788e;
 
   /* ── Market direction ── */
-  --app-up: #2b7c60;
-  --app-up-soft: #e6f3ee;
-  --app-up-border: #b2d8c8;
-  --app-down: #c2423c;
-  --app-down-soft: #fbecea;
-  --app-down-border: #eec4c1;
+  --app-up: #207f3c;
+  --app-up-soft: #e6f1ea;
+  --app-up-border: #9bc5a7;
+  --app-down: #ca393e;
+  --app-down-soft: #f9e9ea;
+  --app-down-border: #e7a6a8;
   --app-flat: var(--app-text-muted);
-  --app-flash-up: #e6f3ee;
+  --app-flash-up: #e6f1ea;
 
   /* ── Severity — green through amber to red, monotonic in both hue and
      darkness so it still reads as one rising quantity. ── */
-  --app-sev-1: #2b7c60;
-  --app-sev-2: #946618;
-  --app-sev-3: #ab5825;
-  --app-sev-4: #c2423c;
+  --app-sev-1: #207f3c;
+  --app-sev-2: #8a6a20;
+  --app-sev-3: #a65c2a;
+  --app-sev-4: #ca393e;
 
   /* ── Chart chrome ── */
   --app-chart-grid: #ece9e4;
@@ -90,7 +98,7 @@
   --app-chart-tick: #6b7280;
   --app-chart-ref: #c9c5bd;
   --app-chart-volume: #e9e6e0;
-  --app-chart-fit: #946618;
+  --app-chart-fit: #8a6a20;
   --app-chart-tooltip-bg: #ffffff;
   --app-chart-tooltip-border: #dcd9d2;
   --app-chart-tooltip-label: #6b7280;
@@ -144,7 +152,7 @@
   --radius-3xl: calc(var(--radius) * 2.2);
   --radius-4xl: calc(var(--radius) * 2.6);
 
-  /* App palette as Tailwind colors: bg-app-bg, text-app-accent-blue, etc. */
+  /* App palette as Tailwind colors: bg-app-bg, text-app-accent, etc. */
   --color-app-bg: var(--app-bg);
   --color-app-surface: var(--app-surface);
   --color-app-panel: var(--app-panel);
@@ -167,9 +175,10 @@
   --color-app-text-dim: var(--app-text-dim);
   --color-app-accent: var(--app-accent);
   --color-app-accent-hover: var(--app-accent-hover);
+  --color-app-accent-vivid: var(--app-accent-vivid);
+  --color-app-accent-mid: var(--app-accent-mid);
   --color-app-accent-soft: var(--app-accent-soft);
   --color-app-accent-border: var(--app-accent-border);
-  --color-app-accent-blue: var(--app-accent-blue);
   --color-app-accent-red: var(--app-accent-red);
   --color-app-accent-green: var(--app-accent-green);
   --color-app-accent-orange: var(--app-accent-orange);

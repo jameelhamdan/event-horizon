@@ -59,7 +59,7 @@ export default function CookieConsent() {
     <div className="cookie-banner">
       <p className="m-0 min-w-[220px] flex-1 text-[0.82rem] leading-[1.55] text-app-text-secondary">
         {t.cookies.message}{" "}
-        <a href="/privacy" className="text-app-accent-blue no-underline">
+        <a href="/privacy" className="text-app-accent no-underline">
           {t.privacyLink}
         </a>
       </p>

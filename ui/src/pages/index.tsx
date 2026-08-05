@@ -244,7 +244,7 @@ export default function IndexPage() {
         <div className="flex h-[34px] items-center gap-[0.2rem] overflow-x-auto px-3 [scrollbar-width:none]">
           {CATEGORY_TABS.map((tab) => {
             const active = filters.category === tab.value;
-            const color = tab.value ? categoryColor(tab.value) : "var(--app-accent-blue)";
+            const color = tab.value ? categoryColor(tab.value) : "var(--app-accent)";
             const Shape = tab.value ? categoryShapeComponent(tab.value) : null;
             return (
               <button

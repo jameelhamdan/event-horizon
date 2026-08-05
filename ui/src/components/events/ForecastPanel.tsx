@@ -88,7 +88,7 @@ export default function ForecastPanel({ embedded = false, onCount }: ForecastPan
                 className={cn(
                   "rounded border px-2 py-0.5 text-[0.65rem]",
                   horizon === h
-                    ? "border-app-accent-blue bg-app-accent-blue/15 text-app-accent-blue"
+                    ? "border-app-accent bg-app-accent/15 text-app-accent"
                     : "border-app-border text-app-text-muted",
                 )}
               >

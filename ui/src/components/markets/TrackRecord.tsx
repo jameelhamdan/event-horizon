@@ -63,7 +63,7 @@ export default function TrackRecord() {
               aria-pressed={h === horizon}
               className={
                 "px-2 py-0.5 text-[0.7rem] font-semibold " +
-                (h === horizon ? "bg-app-accent-blue text-white" : "text-app-text-muted hover:text-app-text-primary")
+                (h === horizon ? "bg-app-accent text-white" : "text-app-text-muted hover:text-app-text-primary")
               }
             >
               {h}d
