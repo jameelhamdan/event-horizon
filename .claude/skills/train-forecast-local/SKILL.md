@@ -114,12 +114,12 @@ python manage.py evaluate_forecasting --days 730
 
 ## ⚠️ Commands that WRITE — never run these against anything but your own local DB
 
-`route_events`, `run_forecast`, `backfill_prices`, `fetch_data`, `process_articles`,
-`reprocess_apr2024_apr2026`, or anything invoked via `run_task` — all of these write
-Forecast rows / `Event.affected_indicators` / `PriceBar` rows / Article rows to whatever
-`DATABASE_URL` currently points at. Only ever run these against your local Mongo (e.g.
-`run_forecast` afterward, to see the freshly trained models serving forecasts locally via
-`/api/forecasts/latest/`) — never against a `--mongo-uri` value from Step 2.
+`route_events`, `backfill_prices`, `fetch_data`, `process_articles`, or anything invoked
+via `run_task` (e.g. `run_task run_forecast_task`, `run_task reprocess_corpus_task`) — all
+of these write Forecast rows / `Event.affected_indicators` / `PriceBar` rows / Article rows
+to whatever `DATABASE_URL` currently points at. Only ever run these against your local Mongo
+(e.g. `run_task run_forecast_task` afterward, to see the freshly trained models serving
+forecasts locally via `/api/forecasts/latest/`) — never against a `--mongo-uri` value from Step 2.
 
 ## Once you have trained models
 
@@ -130,5 +130,5 @@ JSON: each symbol's backtest writes its own timestamped report under
 §12.2). Trained artifacts land at `api/forecast_models/model_{symbol}_h{horizon}.joblib`
 (e.g. `model_SPY_h1.joblib`, `model_EURUSD_X_h5.joblib` — one `SymbolForecastModel` per
 symbol x horizon, not a shared pooled model), loaded lazily by
-`services/forecasting/model.py`, so a local `python manage.py run_forecast` afterward
-will use them immediately.
+`services/forecasting/model.py`, so a local `python manage.py run_task run_forecast_task`
+afterward will use them immediately.

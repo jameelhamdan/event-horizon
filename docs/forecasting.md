@@ -151,7 +151,7 @@ realized `PriceBar` close; surfaced at `/api/forecasts/accuracy/`.
 python manage.py backfill_prices --years 5             # seed PriceBar (yfinance, CoinGecko crypto fallback)
 python manage.py route_events --hours 168              # (re)route recent events (deterministic rules)
 python manage.py train_forecast                        # fit clf+reg for both horizons
-python manage.py run_forecast                          # write today's Forecast rows
+python manage.py run_task run_forecast_task            # write today's Forecast rows
 python manage.py evaluate_forecast                     # walk-forward backtest → JSON report
 python manage.py forecast_e2e --years 3 --backtest    # run the whole flow → JSON report
 python manage.py evaluate_forecasting                 # capstone eval: routing Precision@k + return MAE → eval/*.json
