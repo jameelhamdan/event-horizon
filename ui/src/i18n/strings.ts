@@ -103,21 +103,6 @@ export interface UIStrings {
   // Nav + Markets page
   navMap: string
   navMarkets: string
-  navDemo: string
-  // Demo tab
-  demoHeroTitle: string
-  demoHeroTagline: string
-  demoSection1Title: string
-  demoSection1Body: string
-  demoSection2Title: string
-  demoSection2Body: string
-  demoSection3Title: string
-  demoSection3Body: string
-  demoSection4Title: string
-  demoSection4Body: string
-  demoCtaMap: string
-  demoCtaMarkets: string
-  demoCtaNewsletter: string
   eventsImpactHeatmap: string
   mostImpacted: string
   heatmapNet: string
@@ -380,20 +365,6 @@ export const UI: Record<Language, UIStrings> = {
     forecastHistory: "History",
     navMap: "Map",
     navMarkets: "Markets",
-    navDemo: "Demo",
-    demoHeroTitle: "See it work",
-    demoHeroTagline: "A quick tour of how Event Horizon turns a news event into a market explanation — live, on real data.",
-    demoSection1Title: "1. A live market, explained",
-    demoSection1Body: "Every routed news event shows up as a ▲▼ marker on the price line. Click any point on the chart to open \"Explain this move\" and see exactly which events were driving it at that moment.",
-    demoSection2Title: "2. Why is it moving right now?",
-    demoSection2Body: "The pressure gauge below aggregates every recently routed event into one net signal — the same decay-weighted score the forecasting model itself uses, so what you see is what it sees.",
-    demoSection3Title: "3. It shows up in your inbox too",
-    demoSection3Body: "The daily newsletter now includes a \"Markets Moved by Today's News\" section — the day's biggest movers, each with a one-sentence rationale, generated from the same forecasts shown here.",
-    demoSection4Title: "4. Get notified the moment it happens",
-    demoSection4Body: "Set a move-alert threshold on any symbol (see the \"Alert me\" button above) and get an email the moment it's crossed — bundled with the event(s) likely responsible.",
-    demoCtaMap: "Explore the live map",
-    demoCtaMarkets: "Open the full markets dashboard",
-    demoCtaNewsletter: "Read today's newsletter",
     eventsImpactHeatmap: "Event Impact on Markets",
     mostImpacted: "Most-impacted indicators",
     heatmapNet: "Net event pressure by category",
@@ -655,20 +626,6 @@ export const UI: Record<Language, UIStrings> = {
     forecastHistory: "السجل",
     navMap: "الخريطة",
     navMarkets: "الأسواق",
-    navDemo: "عرض",
-    demoHeroTitle: "شاهد كيف يعمل",
-    demoHeroTagline: "جولة سريعة حول كيفية تحويل Event Horizon لحدث إخباري إلى تفسير لحركة السوق — مباشرة، على بيانات حقيقية.",
-    demoSection1Title: "١. سوق حي، مُفسَّر",
-    demoSection1Body: "يظهر كل حدث إخباري موجّه كعلامة ▲▼ على خط السعر. انقر على أي نقطة في الرسم البياني لفتح \"اشرح هذه الحركة\" ورؤية الأحداث التي كانت تحركها في تلك اللحظة بالتحديد.",
-    demoSection2Title: "٢. لماذا يتحرك الآن؟",
-    demoSection2Body: "يجمع مقياس الضغط أدناه كل حدث تم توجيهه مؤخرًا في إشارة صافية واحدة — نفس النتيجة المرجّحة بالتضاؤل الزمني التي يستخدمها نموذج التنبؤ نفسه.",
-    demoSection3Title: "٣. يصل إلى بريدك أيضًا",
-    demoSection3Body: "تتضمن النشرة اليومية الآن قسم \"تحركات الأسواق بأخبار اليوم\" — أكبر المتحركين لليوم، كل منها بجملة تفسيرية واحدة.",
-    demoSection4Title: "٤. تلقَّ إشعارًا لحظة حدوثه",
-    demoSection4Body: "حدّد حد تنبيه الحركة لأي رمز (زر \"نبّهني\" أعلاه) واحصل على بريد إلكتروني لحظة تجاوزه — مرفقًا بالأحداث المسؤولة على الأرجح.",
-    demoCtaMap: "استكشف الخريطة الحية",
-    demoCtaMarkets: "افتح لوحة الأسواق الكاملة",
-    demoCtaNewsletter: "اقرأ نشرة اليوم",
     eventsImpactHeatmap: "تأثير الأحداث على الأسواق",
     mostImpacted: "المؤشرات الأكثر تأثراً",
     heatmapNet: "صافي ضغط الأحداث حسب الفئة",

@@ -73,19 +73,6 @@ export function SiteHeader({ activePage, children, showNav = true }: SiteHeaderP
             {t.navMarkets}
           </NavLink>
           <NavLink
-            to="/demo"
-            className={({ isActive }) =>
-              cn(
-                "shrink-0 rounded px-[0.45rem] py-[0.2rem] text-[0.8rem] font-medium no-underline transition-colors",
-                isActive || activePage === "demo"
-                  ? "text-foreground"
-                  : "text-muted-foreground hover:text-foreground",
-              )
-            }
-          >
-            {t.navDemo}
-          </NavLink>
-          <NavLink
             to="/newsletter"
             className={({ isActive }) =>
               cn(
