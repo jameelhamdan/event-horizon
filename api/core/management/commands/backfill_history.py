@@ -91,7 +91,7 @@ class Command(BaseTaskCommand):
             dest='top_n',
             metavar='N',
             help='Articles to keep per source per day. Default: derived from each '
-                 'source\'s weight (2–6 by priority).',
+                 "source's weight (2–6 by priority).",
         )
         parser.add_argument(
             '--delay',

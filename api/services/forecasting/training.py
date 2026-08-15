@@ -10,16 +10,14 @@ from datetime import datetime, timedelta, timezone
 logger = logging.getLogger(__name__)
 
 
-def train_panel(symbols: list[str], horizons: list[int], frame=None, router: str | None = None,
+def train_panel(symbols: list[str], horizons: list[int], frame=None,
                 use_gate: bool = False) -> dict:
     """Fit + persist a ``SymbolForecastModel`` for every symbol x horizon pair.
 
     ``frame`` lets a caller that already built a training frame (e.g. to reuse
     it for a subsequent backtest) pass it straight through instead of paying to
     rebuild it; otherwise one is built covering ``settings.FORECAST_TRAIN_WINDOW_DAYS``
-    (+ 60d lookback for feature warm-up) ending now. ``router`` is forwarded to
-    ``build_training_frame`` ('rules' to train only against rule-routed events,
-    None for every event regardless of router).
+    (+ 60d lookback for feature warm-up) ending now.
 
     ``use_gate=True`` builds both an events and a price-only frame and picks
     per (symbol, horizon) via ``gating.events_enabled`` — see ``gating.py``'s
@@ -54,7 +52,7 @@ def train_panel(symbols: list[str], horizons: list[int], frame=None, router: str
         end = datetime.now(timezone.utc)
         start = end - timedelta(days=settings.FORECAST_TRAIN_WINDOW_DAYS + 60)
         frame_events = feat.build_training_frame(symbols, start, end, horizons, include_events=True,
-                                                 router=router, min_event_weight=min_weight)
+                                                 min_event_weight=min_weight)
         frame_price = feat.build_training_frame(symbols, start, end, horizons, include_events=False)
 
         override_weights = {
@@ -63,14 +61,14 @@ def train_panel(symbols: list[str], horizons: list[int], frame=None, router: str
         } - {None, min_weight}
         override_frames = {
             w: feat.build_training_frame(symbols, start, end, horizons, include_events=True,
-                                          router=router, min_event_weight=w)
+                                          min_event_weight=w)
             for w in override_weights
         }
     elif frame is None:
         end = datetime.now(timezone.utc)
         start = end - timedelta(days=settings.FORECAST_TRAIN_WINDOW_DAYS + 60)
         frame = feat.build_training_frame(symbols, start, end, horizons, include_events=True,
-                                          router=router, min_event_weight=min_weight)
+                                          min_event_weight=min_weight)
 
     trained = 0
     skipped: list[tuple[str, int, str]] = []

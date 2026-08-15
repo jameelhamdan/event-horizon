@@ -264,7 +264,7 @@ def run_backtest(symbols=None, years=2, step_days=21, train_window_days=None,
             load_start = earliest
 
     logger.info('[backtest] building frames %s … %s', load_start.date(), end.date())
-    frame_rules = feat.build_training_frame(symbols, load_start, end, horizons, include_events=True, router='rules')
+    frame_rules = feat.build_training_frame(symbols, load_start, end, horizons, include_events=True)
     frame_price = feat.build_training_frame(symbols, load_start, end, horizons, include_events=False)
 
     if frame_price.empty:

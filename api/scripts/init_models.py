@@ -24,31 +24,31 @@ def download_models() -> None:
     from transformers import pipeline
     from sentence_transformers import SentenceTransformer
 
-    print(f"Downloading {CLUSTER_MODEL_NAME}...")
+    print(f'Downloading {CLUSTER_MODEL_NAME}...')
     SentenceTransformer(CLUSTER_MODEL_NAME)
 
-    print(f"Downloading {FINBERT_MODEL_NAME}...")
-    pipeline("text-classification", model=FINBERT_MODEL_NAME, top_k=None, truncation=True, max_length=512)
+    print(f'Downloading {FINBERT_MODEL_NAME}...')
+    pipeline('text-classification', model=FINBERT_MODEL_NAME, top_k=None, truncation=True, max_length=512)
 
-    print(f"Downloading {TRANSLATION_MODEL_NAME}...")
+    print(f'Downloading {TRANSLATION_MODEL_NAME}...')
     # No generic "translation"/"text2text-generation" pipeline task in transformers
     # 5.x — fetch the tokenizer/model pair directly (matches services.translation).
     from transformers import AutoModelForSeq2SeqLM, AutoTokenizer
     AutoTokenizer.from_pretrained(TRANSLATION_MODEL_NAME)
     AutoModelForSeq2SeqLM.from_pretrained(TRANSLATION_MODEL_NAME)
 
-    print(f"Downloading {NER_MODEL_NAME}...")
-    pipeline("token-classification", model=NER_MODEL_NAME, aggregation_strategy="simple")
+    print(f'Downloading {NER_MODEL_NAME}...')
+    pipeline('token-classification', model=NER_MODEL_NAME, aggregation_strategy='simple')
 
     for zs_name in ZEROSHOT_MODEL_NAMES:  # ensemble members (refine judge)
-        print(f"Downloading {zs_name}...")
-        pipeline("zero-shot-classification", model=zs_name)
+        print(f'Downloading {zs_name}...')
+        pipeline('zero-shot-classification', model=zs_name)
 
     # VADER (services.processing.vader) is rule-based — ships with the
     # vaderSentiment package, no model weights to pre-fetch.
 
-    print("All models downloaded.")
+    print('All models downloaded.')
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     download_models()

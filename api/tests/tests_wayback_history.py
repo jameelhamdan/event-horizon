@@ -223,7 +223,7 @@ def test_junk_page_titles_detected():
             'Access Denied', '404 Not Found', 'Attention Required! | Cloudflare',
             'Please enable JavaScript', 'Are you a robot?']
     real = ['Kenya declares war on millions of birds', 'US Senate votes to continue',
-            "Russia expelled from Council of Europe", None, '']
+            'Russia expelled from Council of Europe', None, '']
     for t in junk:
         assert is_junk_page_title(t), t
     for t in real:

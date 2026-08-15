@@ -167,10 +167,10 @@ def generate_newsletter(date_str: str | None = None) -> str:
     )
 
     prompt_user = (
-        f"Date: {target_date}. {len(events)} global events by category:\n\n"
-        f"{events_text}\n\n"
-        "Daily intelligence newsletter: one factual paragraph per category (3-5 sentences). "
-        "JSON only:\n"
+        f'Date: {target_date}. {len(events)} global events by category:\n\n'
+        f'{events_text}\n\n'
+        'Daily intelligence newsletter: one factual paragraph per category (3-5 sentences). '
+        'JSON only:\n'
         '{"subject": "<headline ≤80 chars>", '
         f'"sections": [{sections_schema}]}}'
     )

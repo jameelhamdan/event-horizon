@@ -1,12 +1,93 @@
-# Deploy hook
-name: notify-deploy
+# Verify, then deploy.
+#
+# Nothing reaches the homelab deploy hook unless both the API and UI checks pass
+# on the same commit. Pull requests run the same checks without deploying.
+name: verify-and-deploy
 
 on:
   push:
     branches: [master]
+  pull_request:
+    branches: [master]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
+  api:
+    name: api — ruff + tests
+    runs-on: ubuntu-latest
+    env:
+      # settings/base.py's only two config() calls with no default. Values are
+      # irrelevant to the offline test suite, but decouple raises without them.
+      SECRET_KEY: ci-not-a-real-secret
+      DOMAIN: ci.invalid
+      DJANGO_SETTINGS_MODULE: settings.base
+      # The model-backed tests fall back to non-model code paths when weights
+      # are absent. Pinning offline keeps CI hermetic and stops a stray
+      # multi-GB Hugging Face download from creeping into the job.
+      HF_HUB_OFFLINE: '1'
+      TRANSFORMERS_OFFLINE: '1'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: api/uv.lock
+
+      - name: Install dependencies
+        working-directory: api
+        run: uv sync --locked --extra dev
+
+      - name: Lint
+        working-directory: api
+        run: uv run ruff check .
+
+      - name: Tests
+        working-directory: api
+        # Discovers every tests/tests_*.py and runs each as its own subprocess.
+        # Needs no Mongo, Redis, or network.
+        run: uv run python -m tests
+
+  ui:
+    name: ui — lint + typecheck + build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - name: Install dependencies
+        working-directory: ui
+        run: npm ci
+
+      # Report-only for now: the repo currently has 24 pre-existing eslint errors
+      # (mostly react-hooks/set-state-in-effect), and fixing them touches runtime
+      # behavior. Typecheck and build below are hard gates. Drop this line to make
+      # lint blocking once that backlog is cleared.
+      - name: Lint
+        working-directory: ui
+        continue-on-error: true
+        run: npm run lint
+
+      - name: Typecheck
+        working-directory: ui
+        run: npm run typecheck
+
+      - name: Build
+        working-directory: ui
+        run: npm run build
+
   notify:
+    name: trigger homelab deploy
+    needs: [api, ui]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     steps:
       - name: Trigger homelab deploy

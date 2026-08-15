@@ -30,7 +30,7 @@ class HistoricalArticleListView(APIView):
     """
     permission_classes = [IsAdminUser]
 
-    def get(self, request):
+    def get(self, request) -> Response:
         try:
             year = int(request.query_params['year'])
             month = int(request.query_params['month'])

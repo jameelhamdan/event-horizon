@@ -10,11 +10,11 @@ the Docker build layer, before the rest of the app exists in the image (see
 ``scripts/init_models.py``'s module docstring and the Dockerfile).
 """
 
-CLUSTER_MODEL_NAME = "paraphrase-multilingual-MiniLM-L12-v2"
-FINBERT_MODEL_NAME = "ProsusAI/finbert"
-TRANSLATION_MODEL_NAME = "Helsinki-NLP/opus-mt-en-ar"
+CLUSTER_MODEL_NAME = 'paraphrase-multilingual-MiniLM-L12-v2'
+FINBERT_MODEL_NAME = 'ProsusAI/finbert'
+TRANSLATION_MODEL_NAME = 'Helsinki-NLP/opus-mt-en-ar'
 # Two-stage analyzer (services/processing/annotator.py + refiner.py) — pretrained, no finetuning.
-NER_MODEL_NAME = "Babelscape/wikineural-multilingual-ner"
+NER_MODEL_NAME = 'Babelscape/wikineural-multilingual-ner'
 # Zero-shot judge ENSEMBLE — the refine stage averages per-label scores across
 # these purpose-built zeroshot classifiers (trained on a large NLI +
 # classification mix specifically for zeroshot, not generic NLI bases). Measured
@@ -24,7 +24,7 @@ NER_MODEL_NAME = "Babelscape/wikineural-multilingual-ner"
 # non-English articles the English deberta would miss. Both run on CPU
 # (~0.3s + ~0.7s per item). Trim to one entry if latency matters more than the
 # last few points of accuracy.
-ZEROSHOT_MODEL_NAMES = ["MoritzLaurer/deberta-v3-base-zeroshot-v2.0", "MoritzLaurer/bge-m3-zeroshot-v2.0"]
+ZEROSHOT_MODEL_NAMES = ['MoritzLaurer/deberta-v3-base-zeroshot-v2.0', 'MoritzLaurer/bge-m3-zeroshot-v2.0']
 # Back-compat single-name alias (first ensemble member) for any caller/preloader
 # that still expects one string.
 ZEROSHOT_MODEL_NAME = ZEROSHOT_MODEL_NAMES[0]

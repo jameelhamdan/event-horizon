@@ -2,18 +2,23 @@
 Multi-provider email service.
 
 Configure via settings (or .env):
-  EMAIL_PROVIDER          'ses' (default) or 'smtp'
+  EMAIL_PROVIDER          'smtp' (default) or 'ses'
+
+SMTP (used when EMAIL_PROVIDER=smtp — the production path here, a Gmail relay):
+  EMAIL_BACKEND           django.core.mail.backends.smtp.EmailBackend to actually
+                          deliver. The default is the *console* backend, which
+                          prints to stdout and delivers nothing — dev only.
+  EMAIL_HOST, EMAIL_PORT, EMAIL_USE_TLS
+  EMAIL_HOST_USER, EMAIL_HOST_PASSWORD
+  DEFAULT_FROM_EMAIL      Must be the Gmail account itself or an address it has
+                          verified under "Send mail as" — Gmail silently rewrites
+                          the From header otherwise.
 
 AWS SES (used when EMAIL_PROVIDER=ses):
   AWS_SES_ACCESS_KEY_ID   AWS access key with ses:SendRawEmail permission
   AWS_SES_SECRET_KEY      AWS secret access key
   AWS_SES_REGION          SES region, e.g. 'eu-west-1' (default: 'us-east-1')
   DEFAULT_FROM_EMAIL      Verified sender address
-
-SMTP (used when EMAIL_PROVIDER=smtp — good for dev/staging):
-  EMAIL_HOST, EMAIL_PORT, EMAIL_USE_TLS
-  EMAIL_HOST_USER, EMAIL_HOST_PASSWORD
-  DEFAULT_FROM_EMAIL
 
 Usage:
     from services.email import get_email_service
@@ -30,6 +35,7 @@ import logging
 from abc import ABC, abstractmethod
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
+from functools import lru_cache
 
 from django.conf import settings
 
@@ -120,9 +126,38 @@ class SESEmailService(BaseEmailService):
 
 class SMTPEmailService(BaseEmailService):
     """
-    SMTP provider using Django's built-in email backend.
-    Falls back to console backend in development.
+    SMTP provider using Django's built-in email backend (Gmail relay in prod).
+
+    Validates its own configuration up front so a misconfigured deployment fails
+    visibly on the first send instead of quietly discarding every email: the
+    console backend accepts anything and delivers nothing, which callers would
+    otherwise record as a successful send in EmailLog.
     """
+
+    def __init__(self) -> None:
+        from django.core.mail import get_connection
+
+        backend = getattr(settings, 'EMAIL_BACKEND', '')
+        self._is_console = 'console' in backend or 'dummy' in backend or 'locmem' in backend
+
+        if self._is_console:
+            logger.warning(
+                'EMAIL_BACKEND=%s — emails are printed to stdout, NOT delivered. '
+                'Set EMAIL_BACKEND=django.core.mail.backends.smtp.EmailBackend to send for real.',
+                backend,
+            )
+        else:
+            host = getattr(settings, 'EMAIL_HOST', '')
+            user = getattr(settings, 'EMAIL_HOST_USER', '')
+            password = getattr(settings, 'EMAIL_HOST_PASSWORD', '')
+            if not host:
+                raise EmailError('EMAIL_HOST must be set when EMAIL_PROVIDER=smtp')
+            if host not in ('localhost', '127.0.0.1') and not (user and password):
+                raise EmailError(f'EMAIL_HOST_USER and EMAIL_HOST_PASSWORD must be set to relay through {host}')
+
+        # One connection object shared across a run — a newsletter send loops over
+        # every subscriber with the same service instance.
+        self._connection = get_connection()
 
     def send(
         self,
@@ -143,17 +178,50 @@ class SMTPEmailService(BaseEmailService):
                 from_email=sender,
                 to=[to],
                 headers=headers or {},
+                connection=self._connection,
             )
             msg.attach_alternative(html, 'text/html')
-            msg.send()
+            sent = msg.send()
         except Exception as exc:
             logger.error('SMTP send failed to %s: %s', to, exc)
             raise EmailError(f'SMTP error: {exc}') from exc
 
+        if not sent:
+            raise EmailError(f'SMTP backend accepted 0 messages for {to}')
 
-def get_email_service() -> BaseEmailService:
-    """Return the configured email provider (ses or smtp)."""
-    provider = getattr(settings, 'EMAIL_PROVIDER', 'ses')
+
+def _build_service(provider: str) -> BaseEmailService:
     if provider == 'ses':
         return SESEmailService()
     return SMTPEmailService()
+
+
+@lru_cache(maxsize=None)
+def _cached_service(provider: str) -> BaseEmailService:
+    return _build_service(provider)
+
+
+def get_email_service(*, cached: bool = True) -> BaseEmailService:
+    """Return the configured email provider (smtp or ses).
+
+    Raises EmailError if the provider is misconfigured — constructing a service
+    validates its own settings (see SMTPEmailService), so callers must treat
+    this call as fallible, not just ``.send()``.
+
+    The instance is cached per provider by default: both services do real setup
+    work in ``__init__`` (an SMTP connection object, a boto3 SES client) that is
+    wasteful to redo for every single email. This is safe to hold across a
+    long-lived worker — Django's SMTP backend reopens a closed connection on
+    each ``send_messages`` batch. Pass ``cached=False`` to force a fresh
+    instance, and call ``reset_email_service_cache()`` after changing any
+    EMAIL_* setting at runtime (tests do this).
+    """
+    provider = getattr(settings, 'EMAIL_PROVIDER', 'smtp')
+    if not cached:
+        return _build_service(provider)
+    return _cached_service(provider)
+
+
+def reset_email_service_cache() -> None:
+    """Drop the cached provider instance(s) — call after changing EMAIL_* settings."""
+    _cached_service.cache_clear()

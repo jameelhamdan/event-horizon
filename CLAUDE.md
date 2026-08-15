@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this project is
 
-**Event Horizon** (`eventhorizonai.dev`) — a live global-event map that ingests news from RSS sources, runs NLP and LLM analysis on each article, clusters articles into geographic events, streams real-time market/NOTAM/earthquake data, and serves it all via a DRF API to a React + Leaflet SPA.
+**Event Horizon** (`eventhorizonai.dev`) — a live global-event map that ingests news from RSS sources, runs NLP and LLM analysis on each article, clusters articles into geographic events, streams real-time market/earthquake data, and serves it all via a DRF API to a React + Leaflet SPA.
 
 ## Git conventions
 
@@ -37,32 +37,31 @@ python api/tests/tests_llm_providers.py
 python api/tests/tests_llm_providers.py --provider groq
 
 # Unit tests — dependency-light, no Mongo/network needed (plain assert functions,
-# not unittest.TestCase, so `manage.py test` won't discover them — run as modules):
-python -m tests.tests_scoring
-python -m tests.tests_utils
-python -m tests.tests_queue
-python -m tests.tests_cache
-python -m tests.tests_models
-python -m tests.tests_processing
-python -m tests.tests_annotator
-python -m tests.tests_refiner
-python -m tests.tests_stages
-python -m tests.tests_topics_matcher
-python -m tests.tests_historical
-python -m tests.tests_wikipedia_history
-python -m tests.tests_wayback_history
-python -m tests.tests_forecasting_routing
-python -m tests.tests_forecast_evaluate
-python -m tests.tests_market_symbols
-python -m tests.tests_topics_dates
+# not unittest.TestCase, so `manage.py test` won't discover them). Run the whole
+# suite (~100s, this is what CI runs); tests/__main__.py auto-discovers every
+# tests/tests_*.py, so there is no list here to keep in sync:
+python -m tests
+
+python -m tests --list                    # show what would run
+python -m tests tests_scoring tests_email # specific modules
+python -m tests --timeout 60              # per-module timeout (default 900s)
+python -m tests --network                 # also run tests_llm_providers (real API calls)
+
+# Each module is still standalone-runnable, which is the fastest way to iterate:
 DJANGO_SETTINGS_MODULE=settings.base python -m tests.tests_forecast   # slower (LightGBM roundtrip)
 
+# Anything reached from a test must be DB-free: get_panel_symbols() and friends
+# swallow connection errors, but pymongo blocks for serverSelectionTimeoutMS
+# before raising, so an unmocked call hangs rather than failing. Patch the loader
+# (see tests_forecast.py::_patch_loaders) rather than relying on the fallback.
+
 # Known coverage gaps (dependency-heavy or need real mocking — not yet covered):
-# services/tasks.py, services/email/, services/newsletter/, services/llm/discovery.py,
+# services/tasks.py, services/newsletter/, services/llm/discovery.py,
 # services/processing/clustering.py (needs a real sentence-transformer download)
 
 # Lint (dev-only tooling, not in the Docker image — uv pip install -e '.[dev]' or pip install -e '.[dev]')
 ruff check .
+ruff check --fix .   # quote style (Q) is auto-fixable — the codebase is single-quoted
 ```
 
 ### Frontend (from `ui/`)
@@ -98,15 +97,26 @@ Copy `api/.env.example` to `api/.env` (or `.env.app` at the project root). Key s
 api/                       PYTHONPATH root inside Docker (/app)
   app/                     WSGI/ASGI entry, root URLconf, middleware
   core/                    Django app — Source, Article, Event, Topic, PriceTick,
-                           NotamZone/Record, EarthquakeRecord, StaticPoint, MarketSymbol
+                           EarthquakeRecord, StaticPoint, MarketSymbol
   accounts/                Custom User model (AUTH_USER_MODEL = 'accounts.User')
   api/                     DRF views + serializers — all public endpoints live here
   newsletter/              DailyNewsletter + Subscriber models, newsletter tasks
+                           (single opt-in — SubscribeView activates immediately;
+                           generate 06:00 + send 06:30 daily, see api/crontab)
+  alerts/                  AlertSubscription — per-symbol "email me when this
+                           moves" (confirm-gated), check_move_alerts_task every
+                           30m, gated by ALERTS_ENABLED
   misc/                    EmailLog model
   services/                Stateless Python services (no models)
     tasks.py               All task functions — plain Python, no decorator
     queue.py               enqueue() helper — sync fallback when TASK_QUEUE_ENABLED=False
-    llm/                   LLM client — provider abstraction + round-robin key rotation
+    llm/                   LLM client package. Public surface is __init__ (get_llm_service,
+                           get_provider, strip_code_fences, LLMError, resolved_provider_names);
+                           internals split by concern — providers.py (OpenAI-compat + Ollama
+                           adapters), fallback.py (strict-priority + balanced groups),
+                           registry.py (specs/factories), rotation.py (API-key round-robin),
+                           throttle.py (Ollama concurrency cap), telemetry.py (call stats),
+                           text.py (response/config parsing), discovery.py (OpenRouter models)
     processing/            annotator.py (annotate stage: LLM-free NLP — zero-shot
                            NLI category (primary) + prototype-cosine sub-category
                            + NER + rules + VADER/FinBERT/translation),
@@ -124,7 +134,7 @@ api/                       PYTHONPATH root inside Docker (/app)
                            TopicMatcher — keyword fallback, used when the embedding model
                            can't load and for retroactive tagging), scraper.py, dedup.py,
                            sources/ (WikipediaCurrentEventsAdapter)
-    streams/               prices.py, notam.py, earthquakes.py, forex.py — BaseStream.run()
+    streams/               prices.py, earthquakes.py, forex.py — BaseStream.run()
                            re-raises fetch/save failures so a broken stream surfaces as a
                            FAILED TaskRun instead of a silent success-with-0
     data/                  DataService, rss.py (feedparser),
@@ -191,7 +201,7 @@ Six queues. The four `heavy-*` queues replace what used to be a single `heavy` q
 - `pipeline_tick_task` (cron, every 10 min) — dispatches every enabled stage that is due and has pending work
 - `run_stage_chunk_task(stage_name, ids)` — the only fan-out worker
 
-`dispatch_stage_task(stage_name)` force-dispatches one stage (admin buttons, manual repair). The dashboard's coverage table and the dispatcher read the same `pending_*` callables, so counts and behavior can't drift. Time-of-day jobs (topics, newsletter, forecast, maintenance) remain standalone crontab tasks.
+`dispatch_stage_task(stage_name)` force-dispatches one stage (admin buttons, manual repair). The dashboard's coverage table reads `Stage.pending_count`; the dispatcher selects with `Stage.pending_ids`. Both derive from the same base queryset per stage, but the count is deliberately the looser of the two — it's a cheap DB-side count, while `pending_ids` applies the precise per-stage exclusions in Python (`_analyze_ids` drops backfill-tagged rows; `_tag_pending_ids` filters through `event_needs_tagging()`). So the coverage number is an upper bound on what a tick will actually claim, not an exact prediction of it. Time-of-day jobs (topics, newsletter, forecast, maintenance) remain standalone crontab tasks.
 
 The crontab (`api/crontab`, run by supercronic in the `api` container) dispatches everything via `manage.py run_task <task_name>`. To manually trigger any cron job locally: `python manage.py run_task <task_name> --sync`; to force one stage: `python manage.py run_task dispatch_stage_task stage_name=annotate --sync`.
 
@@ -260,11 +270,11 @@ separate manual aggregate step — the periodic `aggregate` stage above and the
 daily `aggregate_full_task` sweep only ever reach a trailing 72h/168h window,
 nowhere near enough for a 600-day backfill.
 
-Stream tasks run independently: prices (5m), NOTAMs (15m), earthquakes (5m), forex (15m). Each saves to MongoDB and publishes to a Redis SSE channel (`sse:prices`, `sse:notams`, `sse:earthquakes`). A stream's `fetch()`/`save()` failure propagates out of `BaseStream.run()` so the task fails visibly (TaskRun status) instead of reporting a silent 0.
+Stream tasks run independently: prices (5m), earthquakes (5m), forex (15m). Each saves to MongoDB and publishes to a Redis SSE channel (`sse:prices`, `sse:earthquakes`). A stream's `fetch()`/`save()` failure propagates out of `BaseStream.run()` so the task fails visibly (TaskRun status) instead of reporting a silent 0.
 
 ### LLM routing
 
-`get_llm_service(role)` in `services/llm/__init__.py` reads `settings.LLM_ROUTES[role]` (a list of provider names) and tries each in order on failure. Providers: `groq`, `cerebras`, `mistral`, `openrouter`, `ollama_small/medium/large`. Strip code fences before `json.loads()` — always use `services.llm.strip_code_fences()`.
+`get_llm_service(role)` in `services/llm/__init__.py` reads `settings.LLM_ROUTES[role]` (a list of provider names) and tries each in order on failure. Providers: `groq`, `cerebras`, `mistral`, `openrouter`, `ollama_medium/large`. Strip code fences before `json.loads()` — always use `services.llm.strip_code_fences()`.
 
 Historical/backfill volume runs on local CPU models rather than the LLM — cheaper, faster, and no rate limits; live traffic gets a full cloud-LLM pass instead (see the `analyze` stage above), since its low volume actually fits within free-tier rate limits and buys meaningfully better quality. When touching these areas, prefer extending the local model over adding LLM calls to the (much higher-volume) historical/backfill path:
 
@@ -300,4 +310,4 @@ React 19 + Vite SPA at `ui/`. All files are `.tsx`/`.ts` — never `.jsx`/`.js`.
 
 ### Admin
 
-- Django admin at `/admin/`; custom operations dashboard at `/admin/dashboard/` (pipeline status, manual triggers, per-queue queued/running/failed counts + broker depth from `TaskRun`, a Health section rendering the last `pipeline_health_task` report — per-stage staleness, stream freshness, current-topics count). Individual tasks — args, result, status, retries, error/traceback — are browsable at `/admin/core/taskrun/`. Flower (live Celery worker/task ground truth — TaskRun rows are best-effort history and can go stale if a worker is killed) runs as its own compose service with no published port, proxied at `/flower/` behind staff auth (`app/views.py` via django-proxy).
+- Django admin at `/admin/`; custom operations dashboard at `/admin/dashboard/` (`core/admin_dashboard/` — `views.py` renders the page, `panels.py` holds the read-only per-section collectors run concurrently on threads, `actions.py` holds every POST mutation; read and write never call each other) (pipeline status, manual triggers, per-queue queued/running/failed counts + broker depth from `TaskRun`, a Health section rendering the last `pipeline_health_task` report — per-stage staleness, stream freshness, current-topics count). Individual tasks — args, result, status, retries, error/traceback — are browsable at `/admin/core/taskrun/`. Flower (live Celery worker/task ground truth — TaskRun rows are best-effort history and can go stale if a worker is killed) runs as its own compose service with no published port, proxied at `/flower/` behind staff auth (`app/views.py` via django-proxy).

@@ -11,7 +11,7 @@ BASE_DIR = BACKEND_DIR.parent                           # project root
 
 # App Versioning
 try:
-    commit_id = subprocess.check_output(["git", "describe", "--always"], cwd=BASE_DIR).decode('utf-8').strip()
+    commit_id = subprocess.check_output(['git', 'describe', '--always'], cwd=BASE_DIR).decode('utf-8').strip()
 except Exception:
     commit_id = ''
 
@@ -117,7 +117,7 @@ if SENTRY_DSN:
         # Add data like request headers and IP for users,
         # see https://docs.sentry.io/platforms/python/data-management/data-collected/ for more info
         send_default_pii=False,  # Explicitly disable PII
-        max_request_body_size="never",  # Don't send request bodies
+        max_request_body_size='never',  # Don't send request bodies
         include_source_context=False,  # Don't send source code context
         include_local_variables=False,  # Don't send local variable values
     )
@@ -215,7 +215,7 @@ CACHES = {
         'LOCATION': config('REDIS_URL', default='redis://localhost:6379/0'),
         'OPTIONS': {
             'MAX_ENTRIES': 10000,
-            "CLIENT_CLASS": "django_redis.client.DefaultClient",
+            'CLIENT_CLASS': 'django_redis.client.DefaultClient',
         },
     },
 }
@@ -237,7 +237,11 @@ TASK_RUN_RETENTION_DAYS = config('TASK_RUN_RETENTION_DAYS', default=30, cast=int
 
 # ── Feature flags — gates both scheduling (api/crontab) and the task function itself.
 NEWSLETTER_ENABLED = config('NEWSLETTER_ENABLED', default=True, cast=bool)
-ALERTS_ENABLED = config('ALERTS_ENABLED', default=False, cast=bool)
+# Default True: the subscribe form ships unconditionally on every symbol
+# (ui SymbolDetail.tsx) and the API accepts subscriptions regardless of this
+# flag, so leaving it off meant users could subscribe and confirm but never
+# receive anything. Off is only a maintenance state now, not the default.
+ALERTS_ENABLED = config('ALERTS_ENABLED', default=True, cast=bool)
 STREAM_PRICES_ENABLED = config('STREAM_PRICES_ENABLED', default=True, cast=bool)
 STREAM_EARTHQUAKE_ENABLED = config('STREAM_EARTHQUAKE_ENABLED', default=True, cast=bool)
 STREAM_FOREX_ENABLED = config('STREAM_FOREX_ENABLED', default=True, cast=bool)
@@ -337,9 +341,8 @@ BACKFILL_LLM_ENABLED = config('BACKFILL_LLM_ENABLED', default=True, cast=bool)
 #                          their prototype annotations at stage='refine'.
 REFINE_PROVIDER = config('REFINE_PROVIDER', default='zeroshot')
 
-# Ollama (self-hosted, no key) — three model tiers for different task complexities.
+# Ollama (self-hosted, no key) — two model tiers for different task complexities.
 OLLAMA_BASE_URL = config('OLLAMA_BASE_URL', default='http://localhost:11434')
-OLLAMA_MODEL_SMALL  = 'qwen3:4b'
 OLLAMA_MODEL_MEDIUM = 'qwen3:8b'
 OLLAMA_MODEL_LARGE  = 'qwen3:14b'
 
@@ -382,7 +385,7 @@ LLM_TIMEOUT_SECONDS = 45
 # size since bigger models generate slower on CPU; OLLAMA_TIMEOUT_SECONDS is the
 # fallback when a tier isn't listed in OLLAMA_TIMEOUTS.
 OLLAMA_TIMEOUT_SECONDS = 20
-OLLAMA_TIMEOUTS = {'small': 15, 'medium': 25, 'large': 45}
+OLLAMA_TIMEOUTS = {'medium': 25, 'large': 45}
 # The self-hosted Ollama box is CPU-only with OLLAMA_NUM_PARALLEL=1 /
 # OLLAMA_MAX_LOADED_MODELS=1 — it genuinely serves one generation at a time.
 # The heavy-* workers each run prefork processes that can fall back to Ollama
@@ -433,7 +436,6 @@ FORECAST_HORIZONS_DAYS = [1, 5]    # trading-day horizons trained + served
 # 1160d covers back to ~Jun 2023 (+60d feature-warmup lookback train_panel/backtest add on
 # top of this) — widened from 540d for more per-symbol training history (2026-07-30).
 FORECAST_TRAIN_WINDOW_DAYS = 1160
-FORECAST_ROUTER = 'rules'          # deterministic event→symbol routing (no LLM calls); tagged onto Event/Forecast.router_source
 # Drop routed event weights with |weight| below this before they feed the events-arm
 # features (services/forecasting/features.py::_load_events). A per-symbol/horizon grid
 # test (2026-07-30, 4 thresholds x 4 symbols x 2 horizons, 2yr walk-forward) found the
@@ -530,14 +532,14 @@ SESSION_ENGINE = 'qsessions.backends.cached_db'
 DEFAULT_AUTO_FIELD = 'django_mongodb_backend.fields.ObjectIdAutoField'
 SILENCED_SYSTEM_CHECKS = ['mongodb.E001', 'mongodb.fields.auto.E001']
 MIGRATION_MODULES = {
-    "admin": "migrations.admin",
-    "auth": "migrations.auth",
-    "contenttypes": "migrations.contenttypes",
-    "accounts": "migrations.accounts",
-    "core": "migrations.core",
-    "newsletter": "migrations.newsletter",
-    "alerts": "migrations.alerts",
-    "misc": "migrations.misc",
+    'admin': 'migrations.admin',
+    'auth': 'migrations.auth',
+    'contenttypes': 'migrations.contenttypes',
+    'accounts': 'migrations.accounts',
+    'core': 'migrations.core',
+    'newsletter': 'migrations.newsletter',
+    'alerts': 'migrations.alerts',
+    'misc': 'migrations.misc',
 }
 
 AUTHENTICATION_BACKENDS = ['app.backends.ModelAuthBackend']

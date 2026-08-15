@@ -17,7 +17,7 @@ from api.serializers import ForecastSerializer, ForecastAccuracySerializer
 _ACCURACY_CACHE_TTL = 300  # seconds — scored forecasts change at most daily
 
 
-def _latest_per_symbol_horizon(qs, limit=400):
+def _latest_per_symbol_horizon(qs, limit: int = 400) -> list:
     """qs ordered by -generated_at → keep the newest row per (symbol, horizon)."""
     seen, out = set(), []
     for f in qs:
@@ -37,7 +37,7 @@ class ForecastLatestView(APIView):
     Latest forecast per (symbol, horizon). Params: symbol, stream_key, horizon (1|5).
     """
 
-    def get(self, request):
+    def get(self, request) -> Response:
         qs = core_models.Forecast.objects.all()
         if symbol := request.query_params.get('symbol'):
             qs = qs.filter(symbol=symbol)
@@ -54,7 +54,7 @@ class ForecastLatestView(APIView):
         return Response({'results': data, 'count': len(data)})
 
 
-def _accuracy_aggregates(qs, want_history: bool):
+def _accuracy_aggregates(qs, want_history: bool) -> tuple:
     """Per-horizon {scored, correct, sq_err} totals, plus a per-horizon weekly
     {scored, correct} breakdown (ISO-week start date → totals) if want_history."""
     agg: dict[int, dict] = {}
@@ -82,7 +82,7 @@ class ForecastAccuracyView(APIView):
     recent=N (last N scored forecasts, max 50).
     """
 
-    def get(self, request):
+    def get(self, request) -> Response:
         params = dict(sorted(request.query_params.items()))
         cache_key = 'api:forecasts:accuracy:' + hashlib.md5(json.dumps(params).encode()).hexdigest()
         cache = caches['redis-cache']

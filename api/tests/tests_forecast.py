@@ -58,6 +58,13 @@ def _patch_loaders(features, symbols):
     events, ts = _synthetic_events(symbols)
     features._load_bars = lambda syms: {s: bars[s] for s in syms if s in bars}  # noqa: E731
     features._load_events = lambda start, end, router=None, min_weight=0.0: (events, ts)  # noqa: E731
+    # get_panel_symbols() reads MarketSymbol from Mongo. It catches connection
+    # errors and falls back to a hardcoded panel, but pymongo does not fail
+    # fast — it blocks for serverSelectionTimeoutMS first, and _symbol_onehot
+    # calls this once per feature row, so an unreachable Mongo turns this
+    # module into an effectively infinite hang rather than a clean failure.
+    # Pin it to the symbols under test to keep the module genuinely DB-free.
+    features.get_panel_symbols = lambda: list(symbols)  # noqa: E731
     return bars, events
 
 
@@ -128,7 +135,9 @@ def test_training_labels_and_no_future_features():
     assert set(frame['y_dir_1'].unique()).issubset({0, 1})
     # every event-window feature column exists (event fusion wired in)
     assert 'evw_sum_1d' in F.feature_columns(frame)
-    assert 'topic_inflation' in F.feature_columns(frame)
+    # NOTE: the per-topic `topic_<slug>` columns this used to also assert on were
+    # removed as dead/redundant in dfeafc0 ("Removed dead/redundant event feature
+    # columns"). Nothing in services/forecasting builds them any more.
 
 
 def test_train_predict_roundtrip():

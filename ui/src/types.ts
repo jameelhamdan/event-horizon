@@ -228,7 +228,6 @@ export interface Forecast {
   predicted_volatility_pct: number | null
   volatility_signal_validated: boolean
   current_value: number | null
-  router_source: string
   model_version: string
   rationale: string
   realized_direction: ForecastDirection | null

@@ -1,7 +1,6 @@
 from rest_framework import serializers
 from core.models import (
-    Article, Event, Source,
-    PriceTick, PriceBar, Forecast, EarthquakeRecord, StaticPoint,
+    Article, Event, PriceTick, PriceBar, Forecast, EarthquakeRecord, StaticPoint,
     Topic, MarketSymbol,
 )
 from newsletter.models import DailyNewsletter
@@ -15,7 +14,7 @@ class ArticleSerializer(serializers.ModelSerializer):
     id = serializers.CharField(read_only=True)
     title_ar = serializers.SerializerMethodField()
 
-    def get_title_ar(self, obj):
+    def get_title_ar(self, obj) -> str:
         return _get_translation(obj, 'ar', 'title')
 
     class Meta:
@@ -60,13 +59,13 @@ class EventSerializer(serializers.ModelSerializer):
     location_name_ar = serializers.SerializerMethodField()
     source_names = serializers.SerializerMethodField()
 
-    def get_title_ar(self, obj):
+    def get_title_ar(self, obj) -> str:
         return _get_translation(obj, 'ar', 'title')
 
-    def get_location_name_ar(self, obj):
+    def get_location_name_ar(self, obj) -> str:
         return _get_translation(obj, 'ar', 'location_name')
 
-    def get_source_names(self, obj):
+    def get_source_names(self, obj) -> list[str]:
         source_map = self.context.get('source_map', {})
         return [source_map.get(code, code) for code in (obj.source_codes or [])]
 
@@ -94,12 +93,6 @@ class EventSerializer(serializers.ModelSerializer):
             'topics',
             'topic_slugs',
         ]
-
-
-class SourceSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = Source
-        fields = ['code', 'name', 'type', 'url']
 
 
 class PriceTickSerializer(serializers.ModelSerializer):
@@ -199,7 +192,7 @@ class ForecastSerializer(serializers.ModelSerializer):
             'direction', 'proba_up', 'predicted_change_pct', 'predicted_price',
             'band_low', 'band_high', 'confidence', 'validated_signal',
             'predicted_volatility_pct', 'volatility_signal_validated', 'current_value',
-            'router_source', 'model_version', 'rationale',
+            'model_version', 'rationale',
             'realized_direction', 'realized_change_pct', 'is_correct', 'scored_at',
         ]
 
@@ -216,7 +209,7 @@ class ForecastAccuracySerializer(serializers.Serializer):
 class SubscribeSerializer(serializers.Serializer):
     email = serializers.EmailField(max_length=254)
 
-    def validate_email(self, value):
+    def validate_email(self, value) -> str:
         return value.lower().strip()
 
 
@@ -225,5 +218,5 @@ class AlertSubscribeSerializer(serializers.Serializer):
     symbol = serializers.CharField(max_length=32)
     threshold_pct = serializers.FloatField(min_value=0.5, max_value=20, default=3.0)
 
-    def validate_email(self, value):
+    def validate_email(self, value) -> str:
         return value.lower().strip()

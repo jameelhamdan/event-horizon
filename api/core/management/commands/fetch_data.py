@@ -13,7 +13,7 @@ class Command(BaseTaskCommand):
         group = parser.add_mutually_exclusive_group()
         group.add_argument(
             '--hours', type=int, default=None,
-            help='Fetch last N hours (default: each source\'s last_fetched_at cursor)',
+            help="Fetch last N hours (default: each source's last_fetched_at cursor)",
         )
         group.add_argument(
             '--start-date', type=str, default=None, dest='start_date',

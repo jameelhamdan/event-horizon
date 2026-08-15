@@ -58,7 +58,7 @@ def evaluate_routing(start, end, top_k=3):
     """Precision@k of the rule router's affected_indicators vs realized ±1σ moves."""
     symbols = list(get_panel_symbols())
     series = _return_series(symbols)
-    events, _ = feat._load_events(start, end, router='rules')
+    events, _ = feat._load_events(start, end)
 
     n_events = 0
     slots = hits = 0
@@ -117,7 +117,7 @@ def evaluate_return_mae(start, end, step_days=30, train_window_days=None):
     train_window_days = train_window_days or settings.FORECAST_TRAIN_WINDOW_DAYS
     load_start = start - timedelta(days=train_window_days + 60)
     frame = feat.build_training_frame(get_panel_symbols(), load_start, end,
-                                      horizons=(1,), include_events=True, router='rules')
+                                      horizons=(1,), include_events=True)
     if frame.empty:
         return {'error': 'no PriceBar data — run backfill_prices first'}
 

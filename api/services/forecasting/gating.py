@@ -44,7 +44,7 @@ def _gate_path() -> str:
 
 
 def events_enabled(symbol: str, horizon: int) -> bool:
-    """Whether the events-arm (router='rules') frame should train this symbol's
+    """Whether the events-arm frame should train this symbol's
     served model for this horizon. No artifact yet -> False (price-only) — matches
     the honest finding that events helped in only 1 of 8 panel pairs so far; a
     pair with no evidence gets the conservative default, not an assumed win."""

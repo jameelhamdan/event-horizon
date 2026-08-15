@@ -1,4 +1,4 @@
-"""API views — events, sources, prices, earthquakes, static points, SSE."""
+"""API views — events, prices, earthquakes, static points, symbols, topics, SSE."""
 import asyncio
 import hashlib
 import json
@@ -16,7 +16,7 @@ from rest_framework.views import APIView
 
 from core import models as core_models
 from api.serializers import (
-    ArticleSerializer, EventSerializer, SourceSerializer,
+    ArticleSerializer, EventSerializer,
     PriceTickSerializer, PriceBarSerializer,
     EarthquakeRecordSerializer, StaticPointSerializer,
     TopicSerializer, MarketSymbolSerializer,
@@ -66,7 +66,7 @@ def _parse_int(value: str | None, default: int, max_value: int | None = None) ->
     return min(result, max_value) if max_value is not None else result
 
 
-def _apply_date_range(qs, field: str, request, start_param: str = 'start', end_param: str = 'end'):
+def _apply_date_range(qs, field: str, request, start_param: str = 'start', end_param: str = 'end') -> tuple:
     """Filter ``qs`` by ``<field>__gte``/``__lte`` from the given query params.
 
     Returns (filtered_qs, None) on success, or (None, error_response) if either
@@ -99,7 +99,7 @@ class EventListView(APIView):
     bbox (lat_min,lng_min,lat_max,lng_max)
     """
 
-    def get(self, request):
+    def get(self, request) -> Response:
         params = dict(sorted(request.query_params.items()))
         cache_key = 'api:events:list:' + hashlib.md5(json.dumps(params).encode()).hexdigest()
         cache = _redis_cache()
@@ -141,7 +141,7 @@ class EventListView(APIView):
 class EventDetailView(APIView):
     """GET /api/events/<id>/"""
 
-    def get(self, request, event_id):
+    def get(self, request, event_id) -> Response:
         cache_key = f'api:events:detail:{event_id}'
         cache = _redis_cache()
         if (cached := cache.get(cache_key)) is not None:
@@ -167,22 +167,10 @@ class EventDetailView(APIView):
         return Response(data)
 
 
-class SourceListView(APIView):
-    """GET /api/sources/"""
-
-    def get(self, request):
-        cache = _redis_cache()
-        if (cached := cache.get('api:sources:list')) is not None:
-            return Response(cached)
-        data = {'results': SourceSerializer(core_models.Source.objects.all(), many=True).data}
-        cache.set('api:sources:list', data, _CACHE_TTL)
-        return Response(data)
-
-
 class PriceLatestView(APIView):
     """GET /api/prices/latest/ — most recent tick per symbol; query param: stream_key"""
 
-    def get(self, request):
+    def get(self, request) -> Response:
         stream_key = request.query_params.get('stream_key')
         cache_key = f'api:prices:latest:{stream_key or "all"}'
         cache = _redis_cache()
@@ -208,7 +196,7 @@ class PriceLatestView(APIView):
 class PriceHistoryView(APIView):
     """GET /api/prices/<symbol>/ — query params: from, to, limit (max 5000)"""
 
-    def get(self, request, symbol):
+    def get(self, request, symbol) -> Response:
         qs = core_models.PriceTick.objects.filter(symbol=symbol)
         now = datetime.now(tz=dt_timezone.utc)
 
@@ -229,7 +217,7 @@ class PriceHistoryView(APIView):
 class PriceBarsView(APIView):
     """GET /api/prices/<symbol>/bars/ — daily OHLC history. Params: interval (1d), limit (max 5000)."""
 
-    def get(self, request, symbol):
+    def get(self, request, symbol) -> Response:
         interval = request.query_params.get('interval', '1d')
         qs = core_models.PriceBar.objects.filter(symbol=symbol, interval=interval).order_by('date')
         limit = _parse_int(request.query_params.get('limit'), 1000, 5000)
@@ -244,7 +232,7 @@ class PriceBarsView(APIView):
 class EarthquakeListView(APIView):
     """GET /api/earthquakes/ — query params: min_magnitude, hours, limit"""
 
-    def get(self, request):
+    def get(self, request) -> Response:
         try:
             min_mag = float(request.query_params.get('min_magnitude', '3.0'))
         except ValueError:
@@ -262,7 +250,7 @@ class EarthquakeListView(APIView):
 class StaticPointListView(APIView):
     """GET /api/static-points/ — query params: type, country_code"""
 
-    def get(self, request):
+    def get(self, request) -> Response:
         qs = core_models.StaticPoint.objects.filter(is_active=True)
 
         if point_type := request.query_params.get('type'):
@@ -281,7 +269,7 @@ class SymbolListView(APIView):
     active (true default / false / all).
     """
 
-    def get(self, request):
+    def get(self, request) -> Response:
         qs = core_models.MarketSymbol.objects.all()
         if (active := _parse_bool_param(request.query_params.get('active'))) is not None:
             qs = qs.filter(is_active=active)
@@ -312,7 +300,7 @@ class TopicListView(APIView):
       year      integer — historical topics for that year
     """
 
-    def get(self, request):
+    def get(self, request) -> Response:
         from django.db.models import Q
         qs = core_models.Topic.objects.all()
 
@@ -367,46 +355,12 @@ class TopicListView(APIView):
         return Response(_envelope(TopicSerializer(topics, many=True).data))
 
 
-class TopicDetailView(APIView):
-    """GET /api/topics/<slug>/"""
-
-    def get(self, request, slug):
-        try:
-            topic = core_models.Topic.objects.get(slug=slug)
-        except core_models.Topic.DoesNotExist:
-            return Response({'error': 'Not found'}, status=status.HTTP_404_NOT_FOUND)
-        return Response(TopicSerializer(topic).data)
-
-
-class TopicEventsView(APIView):
-    """
-    GET /api/topics/<slug>/events/
-
-    Query params: start, end, limit (max 200, default 50)
-    """
-
-    def get(self, request, slug):
-        if not core_models.Topic.objects.filter(slug=slug).exists():
-            return Response({'error': 'Not found'}, status=status.HTTP_404_NOT_FOUND)
-
-        qs = core_models.Event.objects.filter(topic_slugs=slug)
-
-        qs, err = _apply_date_range(qs, 'started_at', request)
-        if err:
-            return err
-
-        limit = _parse_int(request.query_params.get('limit'), 50, 200)
-        source_map = _build_source_map()
-        data = _envelope(EventSerializer(qs[:limit], many=True, context={'source_map': source_map}).data, topic=slug)
-        return Response(data)
-
-
 class SSEStreamView(View):
     """GET /api/sse/ — async Server-Sent Events from Redis pub/sub"""
 
     SSE_CHANNELS = ('sse:stream', 'sse:prices', 'sse:earthquakes')
 
-    async def get(self, request):
+    async def get(self, request) -> StreamingHttpResponse:
         redis_url = os.environ.get('REDIS_URL', 'redis://localhost:6379/0')
 
         async def event_stream():

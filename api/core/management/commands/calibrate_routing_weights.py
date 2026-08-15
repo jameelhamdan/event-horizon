@@ -50,7 +50,7 @@ class Command(BaseCommand):
                                  'pair/key to even attempt a fit — below this, pure noise, the '
                                  'hardcoded constant is kept untouched (default 10). Above this floor, '
                                  'values are NOT fully overridden — see --help on shrinkage in '
-                                 'routing_calibration.py\'s module docstring.')
+                                 "routing_calibration.py's module docstring.")
 
     def _print_table(self, diagnostics, key_cols):
         cols = [*key_cols, ('n_days', 8), ('n_events', 9), ('shrink', 8), ('note', 30)]
@@ -69,13 +69,13 @@ class Command(BaseCommand):
         try:
             calib_end = datetime.strptime(options['calib_end'], '%Y-%m-%d').replace(tzinfo=dt_tz.utc)
         except ValueError as exc:
-            raise CommandError(f"--calib-end must be YYYY-MM-DD: {exc}") from exc
+            raise CommandError(f'--calib-end must be YYYY-MM-DD: {exc}') from exc
 
         horizon, min_days = options['horizon'], options['min_days']
         targets = ['symbol', 'sub_category', 'country_risk'] if options['target'] == 'all' else [options['target']]
 
         for target in targets:
-            self.stdout.write(f"\n=== Calibrating {target} from events before {calib_end.date()} (horizon={horizon}d) ===")
+            self.stdout.write(f'\n=== Calibrating {target} from events before {calib_end.date()} (horizon={horizon}d) ===')
             if target == 'symbol':
                 calibrated, diagnostics = calibrate_symbol_affinity(calib_end, horizon=horizon, min_days=min_days)
                 self._print_table(diagnostics, [('category', 10), ('symbol', 10)])

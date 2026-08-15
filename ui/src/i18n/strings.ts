@@ -135,6 +135,16 @@ export interface UIStrings {
   alertSubscribeTitle: string
   alertThresholdLabel: string
   alertSubscribing: string
+  // Move-alert email landing pages (confirm / unsubscribe)
+  alertConfirmTitle: string
+  alertConfirming: string
+  alertConfirmed: string
+  alertConfirmFailed: string
+  alertUnsubscribeTitle: string
+  alertUnsubscribing: string
+  alertUnsubscribed: string
+  alertUnsubscribeFailed: string
+  goToMarkets: string
   // News-pressure pane + gauge
   pressureTitle: string
   pressureNote: string
@@ -392,6 +402,15 @@ export const UI: Record<Language, UIStrings> = {
     alertSubscribeTitle: "Move alert",
     alertThresholdLabel: "Notify me on a move of",
     alertSubscribing: "Subscribing…",
+    alertConfirmTitle: "Confirm move alert",
+    alertConfirming: "Confirming your alert…",
+    alertConfirmed: "Alert confirmed",
+    alertConfirmFailed: "Confirmation failed",
+    alertUnsubscribeTitle: "Unsubscribe from alert",
+    alertUnsubscribing: "Unsubscribing…",
+    alertUnsubscribed: "Unsubscribed",
+    alertUnsubscribeFailed: "Unsubscribe failed",
+    goToMarkets: "Go to markets",
     pressureTitle: "News pressure vs price",
     pressureNote: "Daily net event weight routed to this indicator (bars) and financial sentiment (line), on the same timeline as the price chart above.",
     pressureEmpty: "No routed news events for this indicator in this window.",
@@ -652,6 +671,15 @@ export const UI: Record<Language, UIStrings> = {
     alertSubscribeTitle: "تنبيه الحركة",
     alertThresholdLabel: "نبّهني عند حركة بمقدار",
     alertSubscribing: "جارٍ الاشتراك…",
+    alertConfirmTitle: "تأكيد تنبيه الحركة",
+    alertConfirming: "جارٍ تأكيد التنبيه…",
+    alertConfirmed: "تم تأكيد التنبيه",
+    alertConfirmFailed: "فشل التأكيد",
+    alertUnsubscribeTitle: "إلغاء الاشتراك في التنبيه",
+    alertUnsubscribing: "جارٍ إلغاء الاشتراك…",
+    alertUnsubscribed: "تم إلغاء الاشتراك",
+    alertUnsubscribeFailed: "فشل إلغاء الاشتراك",
+    goToMarkets: "الذهاب إلى الأسواق",
     pressureTitle: "ضغط الأخبار مقابل السعر",
     pressureNote: "صافي وزن الأحداث الموجّهة إلى هذا المؤشر يوميًا (أعمدة) والمشاعر المالية (خط)، على نفس الخط الزمني لمخطط السعر أعلاه.",
     pressureEmpty: "لا توجد أحداث إخبارية موجّهة إلى هذا المؤشر في هذه الفترة.",

@@ -168,7 +168,9 @@ def test_get_redis_client_uses_write_flag():
 def test_record_llm_call_expires_stats_after_24h():
     """Per-provider req-stat counters must carry a rolling 24h TTL so a non-zero
     err count on the dashboard is always known to be *recent*."""
-    from services import llm
+    # _record_llm_call/_STAT_TTL are internals of services.llm.telemetry — import
+    # from the module that owns them, not the package's public re-export surface.
+    from services.llm import telemetry as llm
 
     pipe = MagicMock()
     fake_client = MagicMock()

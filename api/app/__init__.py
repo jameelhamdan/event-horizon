@@ -22,7 +22,7 @@ except Exception as e:
 
 try:
     commit_id = subprocess.check_output(
-        ["git", "describe", "--always"],
+        ['git', 'describe', '--always'],
         cwd=Path(__file__).resolve().parent.parent,
     ).decode('utf-8').strip()
     __build__ = f'backend-{__version__}-{commit_id}'

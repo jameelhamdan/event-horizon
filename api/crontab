@@ -34,6 +34,10 @@
 0 4 * * *      python /app/manage.py run_task refresh_topics_task
 0 5 * * *      python /app/manage.py run_task discover_topics_task
 0 6 * * *      python /app/manage.py run_task generate_newsletter_task --require-flag NEWSLETTER_ENABLED
+# Send what generate produced, 30 min later so the LLM generation has landed.
+# Idempotent — send_newsletter() no-ops on an already-sent date, so a retry or
+# a manual admin send earlier in the day can't double-send.
+30 6 * * *     python /app/manage.py run_task send_newsletter_task --require-flag NEWSLETTER_ENABLED
 
 # ── Backfill watchdog (off by default — see AUTO_RESUME_DEFERRED_BACKFILL) ──
 # Auto-resumes a scope='deferred' backfill left mid-run by a worker/broker

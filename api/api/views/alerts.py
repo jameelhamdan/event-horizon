@@ -24,7 +24,7 @@ class AlertSubscribeView(APIView):
     authentication_classes = []
     throttle_classes = [AlertSubscribeThrottle]
 
-    def post(self, request):
+    def post(self, request) -> Response:
         serializer = AlertSubscribeSerializer(data=request.data)
         if not serializer.is_valid():
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
@@ -54,7 +54,7 @@ class AlertSubscribeView(APIView):
 class AlertConfirmView(APIView):
     """GET /api/alerts/confirm/<token>/"""
 
-    def get(self, request, token):
+    def get(self, request, token) -> Response:
         try:
             sub = AlertSubscription.objects.get(token=token, is_active=False)
         except AlertSubscription.DoesNotExist:
@@ -68,7 +68,7 @@ class AlertConfirmView(APIView):
 class AlertUnsubscribeView(APIView):
     """GET /api/alerts/unsubscribe/<token>/"""
 
-    def get(self, request, token):
+    def get(self, request, token) -> Response:
         try:
             sub = AlertSubscription.objects.get(token=token)
         except AlertSubscription.DoesNotExist:

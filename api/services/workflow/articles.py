@@ -394,7 +394,7 @@ def annotate_articles(ids: list) -> int:
     # bulk_update field list only when at least one article in the chunk got a
     # fresh og:image (articles without one are written unchanged — harmless).
     update_fields = [
-        'entities', 'sentiment', 'finbert_sentiment', 'location', 'latitude', 'longitude',
+        'sentiment', 'finbert_sentiment', 'location', 'latitude', 'longitude',
         'event_intensity', 'category', 'sub_category', 'processed_on', 'stage',
         'importance_score', 'importance_source', 'annotator_version',
         'extra_data', 'translations', 'llm_usage', 'stage_status',

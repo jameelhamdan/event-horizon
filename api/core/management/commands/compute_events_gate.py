@@ -44,7 +44,7 @@ class Command(BaseCommand):
         try:
             calib_end = datetime.strptime(options['calib_end'], '%Y-%m-%d').replace(tzinfo=dt_tz.utc)
         except ValueError as exc:
-            raise CommandError(f"--calib-end must be YYYY-MM-DD: {exc}") from exc
+            raise CommandError(f'--calib-end must be YYYY-MM-DD: {exc}') from exc
 
         symbols = options['symbols'] or list(get_panel_symbols())
         if options['horizons']:

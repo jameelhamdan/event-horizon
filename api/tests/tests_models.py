@@ -31,7 +31,7 @@ def test_source_has_weight_fields():
 def test_article_has_nlp_fields():
     from core import models as m
     fields = _field_names(m.Article)
-    assert {'entities', 'sentiment', 'finbert_sentiment', 'category', 'sub_category',
+    assert {'sentiment', 'finbert_sentiment', 'category', 'sub_category',
             'event_intensity', 'translations', 'llm_usage'} <= fields
 
 
@@ -39,7 +39,7 @@ def test_event_has_topic_and_routing_fields():
     from core import models as m
     fields = _field_names(m.Event)
     assert {'topics', 'topic_slugs', 'topics_source', 'affected_indicators',
-            'router_source', 'llm_usage'} <= fields
+            'llm_usage'} <= fields
 
 
 # ── Runner ────────────────────────────────────────────────────────────────────

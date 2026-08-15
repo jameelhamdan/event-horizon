@@ -6,7 +6,7 @@ Python rather than pulling in a new client-side dependency. Each chart gets
 its own single y-axis — events and article-processing volume differ by
 orders of magnitude, so per the dataviz method they're two charts, not one
 chart with two y-scales (a dual axis conflates two different scales into one
-misleading line). Data assembly lives in ``admin_dashboard._activity_chart``;
+misleading line). Data assembly lives in ``admin_dashboard.panels.activity_chart``;
 this module only turns already-bucketed series into `<svg>` markup.
 """
 

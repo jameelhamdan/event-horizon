@@ -37,13 +37,12 @@ def route_events(events: list) -> int:
     for event in events:
         indicators = route_event(event)
         event.affected_indicators = indicators
-        event.router_source = 'rules'
         event.is_routed = bool(indicators)
         event.updated_on = now  # bulk_update bypasses auto_now
         mark_stage(event, 'route', ok=bool(indicators), error=None if indicators else 'no indicators emitted')
 
     type(events[0]).objects.bulk_update(
-        events, ['affected_indicators', 'router_source', 'is_routed', 'stage_status', 'updated_on'],
+        events, ['affected_indicators', 'is_routed', 'stage_status', 'updated_on'],
         batch_size=500,
     )
     return len(events)

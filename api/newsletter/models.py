@@ -15,7 +15,10 @@ class Subscriber(models.Model):
     token = models.UUIDField(default=uuid.uuid4, editable=False, unique=True)
     subscribed_at = models.DateTimeField(auto_now_add=True)
     confirmed_at = models.DateTimeField(null=True, blank=True)
-    is_active = models.BooleanField(default=False)
+    # Single opt-in: a subscriber is active the moment they sign up (see
+    # api/views/newsletter.py::SubscribeView). Defaulting to True keeps every
+    # other creation path — admin, import-export — consistent with the form.
+    is_active = models.BooleanField(default=True)
     unsubscribed_at = models.DateTimeField(null=True, blank=True)
 
     objects = MongoManager()

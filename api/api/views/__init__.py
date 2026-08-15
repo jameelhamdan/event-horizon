@@ -1,7 +1,6 @@
 from api.views.events import (
     EventListView,
     EventDetailView,
-    SourceListView,
     PriceLatestView,
     PriceHistoryView,
     EarthquakeListView,
@@ -17,7 +16,7 @@ from api.views.newsletter import (
 )
 
 __all__ = [
-    'EventListView', 'EventDetailView', 'SourceListView',
+    'EventListView', 'EventDetailView',
     'PriceLatestView', 'PriceHistoryView',
     'EarthquakeListView', 'StaticPointListView',
     'SSEStreamView',

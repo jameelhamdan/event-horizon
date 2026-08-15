@@ -146,7 +146,7 @@ api/
     forecasting/ LightGBM model, features, backtest, deterministic event router
     topics/      Topic scraper, embedding matcher (local, keyword fallback), dedup
     routing/     Persists deterministic rule-router output (Event.affected_indicators)
-    streams/     Price, NOTAM, earthquake, forex live feeds
+    streams/     Price, earthquake, forex live feeds
     newsletter/  Newsletter generator
     email/       SES / SMTP email service
     llm/         LLM provider abstraction (Ollama, Groq, Cerebras, Mistral, OpenRouter)

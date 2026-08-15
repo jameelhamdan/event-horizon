@@ -243,8 +243,8 @@ def sample_from_discovery(
 
     months = month_starts(start_year, end_year, months_per_year)
     log(f'{len(sources)} source(s) x {len(months)} month(s) = {len(sources) * len(months)} cell(s)')
-    log(f"  wikipedia strategy: {WIKIPEDIA_SOURCE_CODE in [s.code for s in sources]}")
-    log(f"  wayback-frontpage strategy: {sorted(s.code for s in sources if supports_wayback(s.code))}")
+    log(f'  wikipedia strategy: {WIKIPEDIA_SOURCE_CODE in [s.code for s in sources]}')
+    log(f'  wayback-frontpage strategy: {sorted(s.code for s in sources if supports_wayback(s.code))}')
 
     service = HistoricalBackfillService(sources, top_n=1, fetch_body=False)
 
@@ -355,7 +355,7 @@ def classify_and_refine(
         if to_refine:
             refiner = LLMRefiner(provider=refine_provider)
             items = [(r['doc'].title, r['doc'].content) for r in to_refine]
-            log(f"  refining {len(to_refine)} low-confidence cell(s) via provider={refiner.provider!r}")
+            log(f'  refining {len(to_refine)} low-confidence cell(s) via provider={refiner.provider!r}')
             verdicts = refiner.judge(items)
             for r, verdict in zip(to_refine, verdicts):
                 if verdict is None:

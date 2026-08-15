@@ -15,8 +15,8 @@ class Session(qsessions.models.Session):
 
 class Group(auth_models.Group):
     class Meta:
-        verbose_name = _("group")
-        verbose_name_plural = _("groups")
+        verbose_name = _('group')
+        verbose_name_plural = _('groups')
         app_label = 'accounts'
         proxy = True
 

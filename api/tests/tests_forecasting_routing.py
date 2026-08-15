@@ -1,6 +1,5 @@
 """Dependency-light self-tests for the deterministic event->symbol router
-(services/forecasting/routing.py) — the production-default router
-(FORECAST_ROUTER='rules').
+(services/forecasting/routing.py) — the only router.
 
 No database or network required — get_panel_symbols() is patched to a fixed
 panel so results don't depend on whether MarketSymbol/Mongo is reachable.
@@ -201,11 +200,17 @@ def test_weighted_symbols_positive_economic_directions():
 
 def test_weighted_eurusd_inverse_of_dollar_index():
     """EURUSD=X should move opposite DX-Y.NYB for the same economic event — a
-    weaker dollar (DX-Y.NYB down) means a higher EUR/USD quote (EURUSD=X up)."""
+    weaker dollar (DX-Y.NYB down) means a higher EUR/USD quote (EURUSD=X up).
+
+    Uses a generic economic event, the route that nominates both legs of the
+    pair. The 'monetary-policy' sub-category rule this used to pass deliberately
+    narrows the set (CATEGORY_SUBCAT_RULES suppresses the generic fallback) and
+    routes EURUSD=X without DX-Y.NYB, so it can't express this invariant.
+    """
     from services.forecasting.routing import route_event_to_weighted_symbols
     with _patch_panel():
         weighted = route_event_to_weighted_symbols(
-            'economic', '', [], sub_categories=['monetary-policy'], sentiment=0.6,
+            'economic', '', [], sub_categories=[], sentiment=0.6,
         )
     by_symbol = {r['symbol']: r['weight'] for r in weighted}
     assert by_symbol['DX-Y.NYB'] > 0

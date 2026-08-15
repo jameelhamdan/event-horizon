@@ -1,8 +1,11 @@
-eventhorizonai.dev — Confirm your subscription
+{{ app_name }} — you're subscribed
 
-Click the link below to confirm your subscription to the eventhorizonai.dev daily briefing:
+You're signed up for the {{ app_name }} daily briefing — a concise geopolitical
+intelligence digest, in your inbox each morning. Your first one arrives with the
+next daily send.
 
-{{ confirm_url }}
+Read the latest briefing:
+{{ base_url }}/newsletter
 
-If you did not request this, you can safely ignore this email.
-You will not receive further emails unless you confirm.
+If you did not sign up for this, unsubscribe here and you won't hear from us again:
+{{ unsubscribe_url }}

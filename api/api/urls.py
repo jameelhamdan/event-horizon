@@ -1,9 +1,9 @@
 from django.urls import path
 from api.views.events import (
-    EventListView, EventDetailView, SourceListView,
+    EventListView, EventDetailView,
     PriceLatestView, PriceHistoryView, PriceBarsView,
     EarthquakeListView, StaticPointListView,
-    TopicListView, TopicDetailView, TopicEventsView,
+    TopicListView,
     SymbolListView,
     SSEStreamView,
 )
@@ -19,7 +19,6 @@ urlpatterns = [
     # ── Events & sources ──────────────────────────────────────────────────────
     path('events/', EventListView.as_view(), name='event-list'),
     path('events/<str:event_id>/', EventDetailView.as_view(), name='event-detail'),
-    path('sources/', SourceListView.as_view(), name='source-list'),
 
     # ── Price streams ─────────────────────────────────────────────────────────
     path('prices/latest/', PriceLatestView.as_view(), name='price-latest'),
@@ -37,8 +36,6 @@ urlpatterns = [
 
     # ── Current global topics ─────────────────────────────────────────────────
     path('topics/', TopicListView.as_view(), name='topic-list'),
-    path('topics/<str:slug>/', TopicDetailView.as_view(), name='topic-detail'),
-    path('topics/<str:slug>/events/', TopicEventsView.as_view(), name='topic-events'),
 
     # ── Forecasts (event-fused symbol prediction) ─────────────────────────────
     path('forecasts/latest/', ForecastLatestView.as_view(), name='forecast-latest'),

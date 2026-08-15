@@ -250,8 +250,8 @@ def _apply_topic_tags(events: list, all_active_topics: list) -> int:
         event.topic_slugs = list(result.keys())
         source = batch_sources.get(str(event.pk), 'keyword')
         event.topics_source = source
-        # topic_slugs is set above, so route off the event itself (shared router —
-        # consistent sentiment selection + router_source).
+        # topic_slugs is set above, so route off the event itself (shared
+        # router — consistent sentiment selection).
         event.affected_indicators = route_event(event)
         event.is_routed = bool(event.affected_indicators)
         mark_stage(event, 'tag', ok=(source == 'embed'),

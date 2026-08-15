@@ -81,7 +81,7 @@ class SemanticClusterer:
                 vectors[i] = torch.tensor(cached, dtype=torch.float32)
             else:
                 miss_idx.append(i)
-                miss_titles.append(a.title or "")
+                miss_titles.append(a.title or '')
 
         newly_computed: list = []
         if miss_titles:
@@ -109,7 +109,7 @@ class SemanticClusterer:
         if len(articles) <= 1:
             return [articles]
 
-        titles = [a.title or "" for a in articles]
+        titles = [a.title or '' for a in articles]
         embeddings = self.encode(titles)
         return self._communities(articles, embeddings, threshold)
 

@@ -28,7 +28,15 @@ class SubscribeView(APIView):
     authentication_classes = []
     throttle_classes = [SubscribeThrottle]
 
-    def post(self, request):
+    def post(self, request) -> Response:
+        """Subscribe an email and activate it immediately.
+
+        Single opt-in: a subscriber is active as soon as they submit the form,
+        so the next daily send includes them without a confirmation click.
+        The confirmation email is still sent as a welcome/receipt — it carries
+        the unsubscribe link, and ConfirmView still honours older links that
+        are already sitting in inboxes.
+        """
         serializer = SubscribeSerializer(data=request.data)
         if not serializer.is_valid():
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
@@ -38,38 +46,52 @@ class SubscribeView(APIView):
 
         if existing:
             if existing.is_active:
-                return Response({'detail': 'Please check your email to confirm your subscription.'}, status=status.HTTP_201_CREATED)
+                return Response({'detail': 'You are already subscribed.'}, status=status.HTTP_200_OK)
+            # Re-subscribing after an unsubscribe: fresh token so the old
+            # unsubscribe link can't be replayed against the new subscription.
             existing.token = uuid.uuid4()
-            existing.is_active = False
-            existing.confirmed_at = None
             existing.unsubscribed_at = None
-            existing.save()
             sub = existing
         else:
             sub = Subscriber.objects.create(email=email)
 
+        sub.is_active = True
+        sub.confirmed_at = timezone.now()
+        sub.save()
+
         send_confirmation_email(sub)
-        return Response({'detail': 'Please check your email to confirm your subscription.'}, status=status.HTTP_201_CREATED)
+        return Response({'detail': 'You are subscribed. Your first briefing arrives with the next daily send.'},
+                        status=status.HTTP_201_CREATED)
 
 
 class ConfirmView(APIView):
     """GET /api/newsletter/confirm/<token>/"""
 
-    def get(self, request, token):
+    def get(self, request, token) -> Response:
+        """Idempotent. Subscribers are activated at signup now, so this mostly
+        serves links already sitting in inboxes — it must confirm a genuinely
+        pending row and report success (not 404) for an already-active one.
+        Only reactivates a row that was never unsubscribed."""
         try:
-            sub = Subscriber.objects.get(token=token, is_active=False)
+            sub = Subscriber.objects.get(token=token)
         except Subscriber.DoesNotExist:
-            return Response({'detail': 'Invalid or already confirmed link.'}, status=status.HTTP_404_NOT_FOUND)
-        sub.is_active = True
-        sub.confirmed_at = timezone.now()
-        sub.save()
+            return Response({'detail': 'Invalid confirmation link.'}, status=status.HTTP_404_NOT_FOUND)
+
+        if sub.unsubscribed_at and not sub.is_active:
+            return Response({'detail': 'This subscription was cancelled. Subscribe again to resume.'},
+                            status=status.HTTP_410_GONE)
+
+        if not sub.is_active:
+            sub.is_active = True
+            sub.confirmed_at = timezone.now()
+            sub.save()
         return Response({'detail': 'Subscription confirmed. Welcome aboard!'})
 
 
 class UnsubscribeView(APIView):
     """GET /api/newsletter/unsubscribe/<token>/"""
 
-    def get(self, request, token):
+    def get(self, request, token) -> Response:
         try:
             sub = Subscriber.objects.get(token=token)
         except Subscriber.DoesNotExist:
@@ -86,7 +108,7 @@ class UnsubscribeView(APIView):
 class NewsletterListView(APIView):
     """GET /api/newsletter/ — list sent newsletters"""
 
-    def get(self, request):
+    def get(self, request) -> Response:
         limit = _parse_int(request.query_params.get('limit'), 100, 500)
         qs = DailyNewsletter.objects.filter(status=DailyNewsletter.STATUS_SENT).order_by('-date')
         newsletters = qs[:limit]
@@ -97,7 +119,7 @@ class NewsletterListView(APIView):
 class NewsletterLatestView(APIView):
     """GET /api/newsletter/latest/ — retrieve the most recently sent newsletter"""
 
-    def get(self, request):
+    def get(self, request) -> Response:
         newsletter = DailyNewsletter.objects.filter(status=DailyNewsletter.STATUS_SENT).first()
         if not newsletter:
             return Response({'detail': 'No newsletter available.'}, status=status.HTTP_404_NOT_FOUND)
@@ -107,7 +129,7 @@ class NewsletterLatestView(APIView):
 class NewsletterDetailView(APIView):
     """GET /api/newsletter/<date>/ — retrieve a newsletter by date (YYYY-MM-DD)"""
 
-    def get(self, request, date):
+    def get(self, request, date) -> Response:
         try:
             newsletter = DailyNewsletter.objects.get(date=date)
         except (DailyNewsletter.DoesNotExist, ValueError):

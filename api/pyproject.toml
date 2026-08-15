@@ -102,11 +102,21 @@ exclude = ["migrations"]
 [tool.ruff.lint]
 # Pyflakes (F): real defects — unused imports/variables, redefinitions, undefined
 # names. E9/W6: syntax-level errors. E502: backslash line continuations are
-# banned — wrap in parentheses instead. Deliberately conservative otherwise:
-# no style rules, so the linter only fails on things that are actually wrong.
-select = ["F", "E9", "W6", "E502"]
+# banned — wrap in parentheses instead. Q: quote style — the codebase is
+# overwhelmingly single-quoted, and this keeps it that way mechanically instead
+# of by review. Deliberately conservative otherwise: no other style rules, so
+# the linter only fails on things that are actually wrong.
+select = ["F", "E9", "W6", "E502", "Q"]
 # E502 is preview-only; preview affects only explicitly selected rules here.
 preview = true
+
+[tool.ruff.lint.flake8-quotes]
+inline-quotes = "single"
+docstring-quotes = "double"      # """docstring""" stays the norm
+multiline-quotes = "double"
+# Don't rewrite a string just to swap quotes when that would add backslashes —
+# "it's fine" stays as-is rather than becoming 'it\'s fine'.
+avoid-escape = true
 
 [tool.ruff.lint.per-file-ignores]
 # __init__.py re-exports look "unused" to F401

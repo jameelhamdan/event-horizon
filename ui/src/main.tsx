@@ -13,6 +13,8 @@ import NewsletterPage from "@/pages/newsletter/index";
 import NewsletterDatePage from "@/pages/newsletter/detail";
 import NewsletterConfirmPage from "@/pages/newsletter/confirm";
 import NewsletterUnsubscribePage from "@/pages/newsletter/unsubscribe";
+import AlertConfirmPage from "@/pages/alerts/confirm";
+import AlertUnsubscribePage from "@/pages/alerts/unsubscribe";
 import CookieConsent from "@/components/CookieConsent";
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
@@ -31,6 +33,12 @@ ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
           <Route path="/newsletter/:year/:month/:day" element={<NewsletterDatePage />} />
           <Route path="/newsletter/confirm/:token" element={<NewsletterConfirmPage />} />
           <Route path="/newsletter/unsubscribe/:token" element={<NewsletterUnsubscribePage />} />
+          {/* Must match the URLs alerts/mailer.py puts in the alert emails. */}
+          <Route path="/markets/alerts/confirm/:token" element={<AlertConfirmPage />} />
+          <Route path="/markets/alerts/unsubscribe/:token" element={<AlertUnsubscribePage />} />
+          {/* Without this, an unmatched path renders a blank page rather than
+              landing anywhere — which is how the alert links failed silently. */}
+          <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </BrowserRouter>
     </LanguageProvider>

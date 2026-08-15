@@ -1,20 +1,20 @@
-"""Server-rendered admin operations dashboard.
+"""Read-only data collectors for the admin operations dashboard.
 
-A single page under ``/admin/dashboard/`` summarizing pipeline operations and
-offering POST actions. Data sources: ``api/crontab`` (upcoming runs),
-Flower's ``/workers?json=1`` API (live worker ground truth — individual task
-detail lives in the task browser at ``/admin/core/taskrun/``), Flower's
-``/api/queues/length`` API (per-queue backlog depth off the Redis broker),
-``pipeline_coverage()`` (per-stage gaps), and forecast artifacts/rows.
-Registered via a ``get_urls`` shim in ``core/admin.py``.
+One function per page section, each returning plain data for the template.
+Data sources: ``api/crontab`` (upcoming runs), Flower's ``/workers?json=1``
+(live worker ground truth — per-task detail lives in the task browser at
+``/admin/core/taskrun/``), Flower's ``/api/queues/length`` (per-queue backlog
+off the Redis broker), ``pipeline_coverage()`` (per-stage gaps), and forecast
+artifacts/rows.
+
+These are called concurrently by ``views.dashboard_view`` — each must be
+independently safe to run on its own thread, and must not mutate anything.
+Mutations live in ``actions.py``.
 """
 
 import logging
 import os
 from datetime import datetime, timedelta, timezone
-
-from django.contrib import admin, messages
-from django.shortcuts import redirect, render
 
 from core.admin_charts import (
     _ANNOTATED_COLOR,
@@ -28,336 +28,9 @@ from core.admin_charts import (
 logger = logging.getLogger(__name__)
 
 
-# ── POST action handlers ─────────────────────────────────────────────────────
-
-# One-click crontab-task triggers: action value → (task name, message). The
-# queue is never hardcoded here — it's derived from services.task_registry
-# (the same map manage.py run_task uses) so a task can't drift onto a
-# different queue in one caller and not the other. Every standalone crontab
-# task gets a button so any stalled stage can be resumed from the dashboard
-# without shell access. The template renders 'generate_newsletter' (sends
-# real email to subscribers) behind an are-you-sure confirm() — keep it that
-# way if you add destructive ones. Article deletion tasks are intentionally
-# NOT exposed here: deletion is disabled (records are kept as training data).
-_TASK_ACTIONS = {
-    'refresh_topics': ('refresh_topics_task', 'Topic refresh enqueued (Wikipedia current events + LLM enrichment).'),
-    'discover_topics': ('discover_topics_task', 'Topic discovery enqueued (LLM over recent events).'),
-    'generate_newsletter': ('generate_newsletter_task', 'Newsletter generation enqueued — WILL EMAIL SUBSCRIBERS when it completes.'),
-    'pipeline_health': ('pipeline_health_task', 'Health report enqueued — the Health section refreshes on next page load.'),
-    'adjust_source_weights': ('adjust_source_weights_task', 'Source-weight adjustment enqueued.'),
-    'score_forecasts': ('score_forecasts_task', 'Forecast scoring enqueued.'),
-    'refresh_openrouter_models': ('refresh_openrouter_models_task', 'OpenRouter model refresh enqueued.'),
-}
-
-_STREAM_NAMES = ('prices', 'earthquakes', 'forex')
-
-
-def _handle_action(request):
-    from services.queue import enqueue, enqueue_bulk
-    from services import tasks as T
-    from services.task_registry import queue_for_task, resolve_task
-
-    action = request.POST.get('dashboard_action', '')
-    try:
-        if action in _TASK_ACTIONS:
-            task_name, msg = _TASK_ACTIONS[action]
-            func = resolve_task(task_name)
-            if func is None:
-                raise ValueError(f'Unknown task {task_name!r}')
-            enqueue(func, queue=queue_for_task(task_name))
-            _ok(request, msg)
-        elif action == 'run_stream':
-            _handle_run_stream(request)
-        elif action == 'aggregate_history':
-            _handle_aggregate_history(request)
-        elif action == 'retroactive_tag_topic':
-            _handle_retroactive_tag(request)
-        elif action == 'run_pipeline':
-            # force=True: dispatch every enabled stage with pending work,
-            # skipping the per-stage cadence gates (see services/stages.py).
-            enqueue(T.pipeline_tick_task, True, queue='default')
-            _ok(request, 'Pipeline tick enqueued (all due stages, cadence gates skipped).')
-        elif action == 'backfill_prices':
-            enqueue_bulk(T.backfill_prices_task, years=10)
-            _ok(request, 'Price backfill enqueued (10y, all active symbols).')
-        elif action == 'backfill_articles_until':
-            _handle_backfill_until(request)
-        elif action == 'reprocess_corpus':
-            _handle_reprocess_corpus(request)
-        elif action == 'retrain_forecast':
-            enqueue_bulk(T.train_forecast_model_task)
-            enqueue_bulk(T.run_forecast_task)
-            _ok(request, 'Forecast retrain + run enqueued (bulk queue).')
-        elif action == 'rerun_bootstrap':
-            enqueue(T.bootstrap_initial_data_task, True, queue='default', job_timeout=-1)
-            _ok(request, 'First-load bootstrap re-triggered (force).')
-        elif action == 'reprocess':
-            _handle_reprocess(request)
-        elif action == 'set_llm_flag':
-            _handle_set_llm_flag(request)
-        elif action == 'cancel_job':
-            _handle_cancel(request)
-        else:
-            messages.error(request, f'Unknown action: {action}')
-    except Exception as exc:  # noqa: BLE001
-        logger.exception('[dashboard] action %s failed', action)
-        messages.error(request, f'Action failed: {exc}')
-    return redirect(request.path)
-
-
-def _handle_reprocess(request):
-    """Re-dispatch one pipeline stage. The posted value is a stage name from
-    services/stages.py — the button, the count next to it, and the dispatch all
-    read the same registry entry, so they can't disagree."""
-    from services.queue import enqueue
-    from services.stages import REGISTRY
-    from services import tasks as T
-
-    stage = request.POST.get('stage', '')
-    if stage not in REGISTRY:
-        messages.error(request, f'Unknown reprocess stage: {stage}')
-        return
-    enqueue(T.dispatch_stage_task, stage, queue='default')
-    _ok(request, f'Stage "{stage}" dispatch enqueued.')
-
-
-def _handle_set_llm_flag(request):
-    """Flip a live LLM master switch (RuntimeConfig) — 'live' or 'backfill'.
-
-    Takes effect on the next tick / next backfill chunk (services stages and
-    backfill_day_chunk_task read RuntimeConfig at execution time), including an
-    already-dispatched, in-flight backfill — no restart."""
-    from services.runtime_config import set_llm_flag
-
-    flag = request.POST.get('flag', '')
-    enabled = request.POST.get('enabled', '').lower() == 'true'
-    try:
-        label = set_llm_flag(flag, enabled)
-    except ValueError as exc:
-        messages.error(request, str(exc))
-        return
-    _ok(request, f'{label} LLM {"enabled" if enabled else "disabled"}.')
-
-
-def _parse_date_range(request, required: bool):
-    """Parse the POST ``start_date``/``end_date`` fields (YYYY-MM-DD) into UTC
-    datetimes — the one date-range convention shared by every "Backfill &
-    history" action (fetch/annotate/aggregate all take the same two fields).
-
-    ``required=True``: both must be present. ``required=False``: both blank
-    means "no filter" — returns ``(None, None)``; exactly one filled is an
-    error (give both or neither).
-
-    Returns ``(start, end)`` on success. On invalid input, records a
-    ``messages.error`` and returns ``None`` — the caller should check for that
-    and return without proceeding.
-    """
-    from datetime import date, datetime, timezone as dt_timezone
-
-    raws = {f: request.POST.get(f, '').strip() for f in ('start_date', 'end_date')}
-    if not required and not any(raws.values()):
-        return None, None
-    if not required and not all(raws.values()):
-        messages.error(request, 'Give both start_date and end_date, or leave both blank.')
-        return None
-
-    parsed = {}
-    for field, raw in raws.items():
-        try:
-            d = date.fromisoformat(raw)
-        except ValueError:
-            messages.error(request, f'Invalid {field} {raw!r} — expected YYYY-MM-DD.')
-            return None
-        parsed[field] = datetime(d.year, d.month, d.day, tzinfo=dt_timezone.utc)
-    if parsed['start_date'] >= parsed['end_date']:
-        messages.error(request, 'start_date must be before end_date.')
-        return None
-    return parsed['start_date'], parsed['end_date']
-
-
-def _period_phrase(start_date, end_date, if_blank: str) -> str:
-    """' for <start> → <end>' if a range was given, else ``if_blank`` — the
-    shared phrasing for action messages whose range is optional (annotate
-    deferred, healing)."""
-    if start_date is None:
-        return if_blank
-    return f' for {start_date.date()} → {end_date.date()}'
-
-
-def _handle_backfill_until(request):
-    """Backfill articles over an explicit [start_date, end_date) range.
-
-    Mirrors ``manage.py backfill_history``. ``source_code`` is optional —
-    blank means all enabled RSS sources. ``annotate_inline`` folds the
-    separate "Enable historical-backfill LLM" toggle into this same submit —
-    each fetched chunk annotates itself immediately (on fresh, just-fetched
-    content — no rehydrate needed) instead of landing in the deferred
-    backlog for a later ``Re-process articles`` click. Only ever turns the
-    flag ON here; leaving it unticked doesn't turn an already-on flag off,
-    since this form isn't the intended off-switch for that shared setting.
-    """
-    from services.queue import enqueue
-    from services import tasks as T
-
-    date_range = _parse_date_range(request, required=True)
-    if date_range is None:
-        return
-    start_date, end_date = date_range
-    source_code = request.POST.get('source_code', '').strip()
-
-    if request.POST.get('annotate_inline') in ('1', 'true', 'on'):
-        from services.runtime_config import set_llm_flag
-        set_llm_flag('backfill', True)
-
-    if source_code:
-        import core.models as m
-        if not m.Source.objects.filter(code=source_code).exists():
-            messages.error(request, f'Source "{source_code}" not found.')
-            return
-        enqueue(T.backfill_history_task, start_date, end_date, source_code, queue='bulk')
-        _ok(request, f'Article backfill enqueued for "{source_code}": {start_date.date()} → {end_date.date()}.')
-    else:
-        enqueue(T.backfill_history_task, start_date, end_date, None, queue='bulk')
-        _ok(request, f'Article backfill enqueued (all sources): {start_date.date()} → {end_date.date()}.')
-
-
-# Human label per reprocess_corpus_task scope, for the confirmation message.
-# The scope set itself lives on the task (tasks.REPROCESS_SCOPES) — single
-# source of truth, validated against below.
-_REPROCESS_SCOPE_LABELS = {
-    'deferred': 'deferred articles',
-    'unfinished': 'unfinished articles (+ re-aggregate)',
-    'everything': 'every article, already-annotated included',
-}
-
-
-def _handle_reprocess_corpus(request):
-    """Dispatch ``reprocess_corpus_task`` over the corpus (or a date range),
-    with the ``scope`` field selecting which rows — the single dashboard control
-    behind all re-processing (deferred / unfinished / everything). Every scope
-    takes the same optional date range (blank = whole corpus) and ``rehydrate``
-    toggle (re-fetch each article body through the current extractor first);
-    'deferred' also honours an optional ``limit`` — blank means uncapped (the
-    whole deferred backlog in one dispatch), matching how 'unfinished'/
-    'everything' already behave with no limit field at all; a number is only
-    for deliberately capping a test run smaller."""
-    from services.queue import enqueue_bulk
-    from services import tasks as T
-
-    scope = request.POST.get('scope', 'deferred')
-    if scope not in T.REPROCESS_SCOPES:
-        messages.error(request, f'Unknown re-process scope: {scope}')
-        return
-    date_range = _parse_date_range(request, required=False)
-    if date_range is None:
-        return
-    start_date, end_date = date_range
-    rehydrate = request.POST.get('rehydrate') in ('1', 'true', 'on')
-
-    kwargs = {'scope': scope, 'start_date': start_date, 'end_date': end_date, 'rehydrate': rehydrate}
-    if scope == 'deferred':
-        limit = _int_or(request.POST.get('limit'), None)
-        if limit is not None:
-            kwargs['limit'] = limit
-    enqueue_bulk(T.reprocess_corpus_task, **kwargs)
-
-    period = _period_phrase(start_date, end_date, ' across the whole corpus')
-    extra = ' + rehydrate' if rehydrate else ''
-    _ok(request, f'Re-processing dispatched: annotate {_REPROCESS_SCOPE_LABELS[scope]}{period}{extra} — '
-                  'walks onto heavy-backfill/heavy-refine and returns immediately. Watch Article states below; safe to re-run.')
-
-
-def _handle_run_stream(request):
-    """Run one stream collector now (prices/earthquakes/forex). The task
-    itself no-ops when the stream's feature flag is off, so this is always safe."""
-    from services.queue import enqueue
-    from services import tasks as T
-
-    name = request.POST.get('stream', '')
-    if name not in _STREAM_NAMES:
-        messages.error(request, f'Unknown stream: {name}')
-        return
-    enqueue(T.run_stream_task, name, queue='default')
-    _ok(request, f'Stream "{name}" run enqueued.')
-
-
-def _handle_aggregate_history(request):
-    """Aggregate backfilled articles into Events over a historical date range.
-
-    The missing second half of every article backfill: the live aggregate
-    stage only looks back 168h, so backfilled articles never form Events until
-    aggregate_history_task walks their date range. Idempotent (upsert keyed on
-    location/category/day). Mirrors bootstrap_initial_data_task's usage —
-    bulk queue, no time cap.
-    """
-    from services.queue import enqueue_bulk
-    from services import tasks as T
-
-    date_range = _parse_date_range(request, required=True)
-    if date_range is None:
-        return
-    start_date, end_date = date_range
-    enqueue_bulk(T.aggregate_history_task, start_date, end_date)
-    _ok(request, f'Historical aggregation enqueued for {start_date.date()} → {end_date.date()} (bulk queue).')
-
-
-def _handle_retroactive_tag(request):
-    """Retroactively tag historical events for one topic (slug + lookback)."""
-    from services.queue import enqueue
-    from services import tasks as T
-    import core.models as m
-
-    slug = request.POST.get('topic_slug', '').strip()
-    if not slug:
-        messages.error(request, 'No topic slug provided.')
-        return
-    if not m.Topic.objects.filter(slug=slug).exists():
-        messages.error(request, f'Topic "{slug}" not found.')
-        return
-    raw_hours = request.POST.get('lookback_hours', '').strip() or '72'
-    try:
-        lookback_hours = int(raw_hours)
-        if lookback_hours <= 0:
-            raise ValueError
-    except ValueError:
-        messages.error(request, f'Invalid lookback hours {raw_hours!r} — expected a positive integer.')
-        return
-    enqueue(T.retroactive_tag_topic_task, slug, lookback_hours, queue='default')
-    _ok(request, f'Retroactive tagging enqueued for "{slug}" (lookback {lookback_hours}h).')
-
-
-def _handle_cancel(request):
-    job_id = request.POST.get('job_id', '').strip()
-    if not job_id:
-        messages.error(request, 'No job id provided.')
-        return
-    from app.celery import app as celery_app
-    cancelled = False
-    try:
-        celery_app.control.revoke(job_id, terminate=True, signal='SIGTERM')
-        cancelled = True
-    except Exception:  # noqa: BLE001
-        pass
-    if cancelled:
-        _ok(request, f'Cancel requested for job {job_id}.')
-    else:
-        messages.error(request, f'Could not cancel job {job_id}.')
-
-
-def _ok(request, msg):
-    messages.success(request, msg)
-
-
-def _int_or(value, default: int | None) -> int | None:
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return default
-
-
 # ── Data gathering ───────────────────────────────────────────────────────────
 
-def _upcoming():
+def upcoming():
     """Next scheduled time per task from api/crontab."""
     try:
         from core.utils.crontab_schedule import upcoming_runs
@@ -367,7 +40,7 @@ def _upcoming():
         return []
 
 
-def _flower_status():
+def flower_status():
     """Live worker snapshot from Flower's events-based state (ground truth for
     what is actually online/executing, unlike best-effort TaskRun rows).
 
@@ -418,9 +91,9 @@ _QUEUE_LABELS = {
 }
 
 
-def _queue_depths():
+def queue_depths():
     """Backlog depth per Celery queue — how many messages are sitting in Redis
-    waiting for a worker, as opposed to ``_flower_status``'s per-worker
+    waiting for a worker, as opposed to ``flower_status``'s per-worker
     "active" count (currently executing). This is what actually tells you
     whether e.g. the heavy queue is backed up (single worker, easy to
     saturate — see reprocess_corpus_task's double-dispatch risk).
@@ -456,7 +129,7 @@ def _queue_depths():
 _HEALTH_MAX_AGE_MINUTES = 60
 
 
-def _health_status():
+def health_status():
     """Last pipeline_health_task report from Redis, template-ready.
 
     Returns {'available', 'at', 'report_stale', 'freshness', 'current_topics',
@@ -514,7 +187,7 @@ def _health_status():
     }
 
 
-def _forecast_status():
+def forecast_status():
     from django.conf import settings
     from core.models import Forecast
 
@@ -535,7 +208,7 @@ def _forecast_status():
     return status
 
 
-def _llm_status():
+def llm_status():
     """
     Per-provider call stats (ok/err/avg_ms) + debounce state from Redis.
     Debounce keys: llm:debounce:{provider}:{hash}  — count active ones per provider.
@@ -611,7 +284,7 @@ _STAGE_STEP = {'fetch': 1, 'analyze': 2, 'annotate': 2, 'refine': 3, 'aggregate'
 _STAGE_NOTE = {'aggregate': 'historical range: see Backfill & history ↓'}
 
 
-def _coverage():
+def coverage():
     from services.workflow import pipeline_coverage
     rows = pipeline_coverage()
     for row in rows:
@@ -620,7 +293,7 @@ def _coverage():
     return rows
 
 
-def _article_states():
+def article_states():
     """Article census by pipeline stage (the stored Article.stage field — the
     same field the annotate/refine stage predicates filter on, so the numbers
     can't drift from what the stages actually select). Terminal articles are
@@ -667,7 +340,7 @@ def _article_states():
     }
 
 
-def _llm_flags():
+def llm_flags():
     """Current live/backfill LLM master-switch states for the Actions toggles."""
     from services.runtime_config import llm_flags
     return llm_flags()
@@ -700,7 +373,7 @@ def _month_buckets(months_back):
     return buckets
 
 
-def _activity_chart():
+def activity_chart():
     """Two per-month series for the last 10 years, feeding the two charts
     rendered by admin_charts.render_events_chart_svg / render_processing_chart_svg:
     Events (stacked by category) and Articles-by-processing-depth (Annotated
@@ -775,50 +448,3 @@ def _activity_chart():
         'refined_color': _REFINED_COLOR,
         'articles_color': _ARTICLES_LINE_COLOR,
     }
-
-
-def dashboard_view(request):
-    if request.method == 'POST':
-        return _handle_action(request)
-
-    # The sections are independent (Mongo, Redis, Flower HTTP, crontab file),
-    # so fetch them concurrently — page latency is the slowest source, not the
-    # sum. Threads, not an async view: every fetcher is blocking I/O and the
-    # ORM is thread-safe with per-thread connections.
-    fetchers = {
-        'health': _health_status,
-        'upcoming': _upcoming,
-        'flower': _flower_status,
-        'queue_depths': _queue_depths,
-        'coverage': _coverage,
-        'article_states': _article_states,
-        'forecast': _forecast_status,
-        'llm_status': _llm_status,
-        'llm_flags': _llm_flags,
-        'activity_chart': _activity_chart,
-    }
-    from concurrent.futures import ThreadPoolExecutor
-    with ThreadPoolExecutor(max_workers=len(fetchers)) as pool:
-        futures = {name: pool.submit(fn) for name, fn in fetchers.items()}
-    results, errors = {}, {}
-    for name, fut in futures.items():
-        try:
-            results[name] = fut.result()
-        except Exception as exc:  # noqa: BLE001
-            logger.exception('[dashboard] %s failed', name)
-            results[name] = [] if name == 'coverage' else None
-            errors[name] = exc
-    for name, exc in errors.items():
-        messages.warning(request, f'{name} unavailable: {exc}')
-
-    now = datetime.now(timezone.utc)
-    context = {
-        **admin.site.each_context(request),
-        'title': 'Operations Dashboard',
-        # Prefills "1. Fetch articles" so the common case (last 14 days, all
-        # sources) needs no typing — submit the fields as shown.
-        'default_backfill_start': (now - timedelta(days=14)).date().isoformat(),
-        'default_backfill_end': now.date().isoformat(),
-        **results,
-    }
-    return render(request, 'admin/dashboard.html', context)

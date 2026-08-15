@@ -297,7 +297,7 @@ def pipeline_health_task() -> dict:
 
     # LLM provider health: a provider still being attempted but with no recent
     # success is an upstream outage. Uses the per-provider Redis call stats
-    # written by services.llm._record_llm_call.
+    # written by services.llm.telemetry._record_llm_call.
     window_h = getattr(settings, 'LLM_PROVIDER_HEALTH_WINDOW_HOURS', 3)
     providers_report: dict = {}
     try:
@@ -1005,7 +1005,7 @@ def train_forecast_model_task(symbols: list[str] | None = None) -> int:
     services/forecasting/model.py's module docstring for why). Pass
     ``symbols`` to retrain only a subset instead of the whole panel.
 
-    Uses the evidence-gated events arm (``use_gate=True``, ``router='rules'``)
+    Uses the evidence-gated events arm (``use_gate=True``)
     rather than applying event features uniformly — see ``gating.py``'s module
     docstring: events only demonstrably help 1 of 8 panel pairs (GC=F h1), so
     every other pair is served price-only rather than an unvalidated events lift."""
@@ -1016,7 +1016,7 @@ def train_forecast_model_task(symbols: list[str] | None = None) -> int:
     from services.forecasting.training import train_panel
 
     result = train_panel(symbols or list(get_panel_symbols()), list(settings.FORECAST_HORIZONS_DAYS),
-                          router='rules', use_gate=True)
+                          use_gate=True)
     return result['trained']
 
 
@@ -1043,7 +1043,6 @@ def run_forecast_task() -> int:
         return 0
     symbol_meta = get_symbol_meta()
     now = datetime.now(dt_timezone.utc)
-    router = settings.FORECAST_ROUTER
     rows = []
     # Rationale is per symbol, not per horizon — the driving events don't
     # depend on horizon, so generate it once per symbol and reuse across both.
@@ -1083,7 +1082,7 @@ def run_forecast_task() -> int:
                 validated_signal=p['validated_signal'],
                 predicted_volatility_pct=p['predicted_volatility_pct'],
                 volatility_signal_validated=p['volatility_signal_validated'],
-                current_value=p['current_value'], router_source=router,
+                current_value=p['current_value'],
                 model_version=p['model_version'], rationale=rationale_by_symbol[symbol],
             ))
     if rows:

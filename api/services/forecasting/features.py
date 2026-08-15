@@ -73,11 +73,10 @@ def _load_bars(symbols):
     return out
 
 
-def _load_events(start, end, router=None, min_weight=0.0):
+def _load_events(start, end, min_weight=0.0):
     """Return events sorted by latest_article_at; each as a light dict.
 
-    ``router`` (optional 'llm'/'rules') filters by ``Event.router_source`` — used by the
-    backtest to compare rule-routed vs LLM-routed event features. ``min_weight`` drops
+    ``min_weight`` drops
     per-symbol routed weights with |weight| below the threshold (the event itself is kept
     if any of its other symbol weights still clear it) — a grid test over this threshold
     found routing confidence correlates with direction accuracy on realized hits (0.51 at
@@ -87,8 +86,6 @@ def _load_events(start, end, router=None, min_weight=0.0):
     from core.models import Event
 
     qs = Event.objects.filter(latest_article_at__gte=start, latest_article_at__lte=end)
-    if router:
-        qs = qs.filter(router_source=router)
     events = []
     for e in qs.order_by('latest_article_at').values(
         'latest_article_at', 'affected_indicators', 'avg_finbert_sentiment',
@@ -312,7 +309,7 @@ def _symbol_onehot(symbol):
 # ── frame builders ──────────────────────────────────────────────────────────────
 
 def build_training_frame(symbols=None, start=None, end=None, horizons=(1, 5),
-                         include_events=True, router=None, min_event_weight=0.0):
+                         include_events=True, min_event_weight=0.0):
     """Return a pandas DataFrame: one row per (symbol, date) with features + labels.
 
     Labels per horizon h: ``y_ret_{h}`` (realized return) and ``y_dir_{h}`` (1=up, 0=down).
@@ -335,7 +332,7 @@ def build_training_frame(symbols=None, start=None, end=None, horizons=(1, 5),
         # Use the union span of all bars if no explicit start/end.
         lo = ev_start or min(df.index.min() for df in bars.values()).to_pydatetime()
         hi = end or max(df.index.max() for df in bars.values()).to_pydatetime()
-        events, ev_ts = _load_events(lo, hi, router=router, min_weight=min_event_weight)
+        events, ev_ts = _load_events(lo, hi, min_weight=min_event_weight)
 
     rows = []
     max_h = max(horizons)
@@ -372,7 +369,7 @@ def build_training_frame(symbols=None, start=None, end=None, horizons=(1, 5),
     return pd.DataFrame(rows)
 
 
-def build_feature_matrix(as_of_date=None, symbols=None, include_events=True, router=None,
+def build_feature_matrix(as_of_date=None, symbols=None, include_events=True,
                          min_event_weight=0.0):
     """Return one feature row per symbol as-of ``as_of_date`` (latest bar <= as_of). No labels."""
     import pandas as pd
@@ -389,7 +386,7 @@ def build_feature_matrix(as_of_date=None, symbols=None, include_events=True, rou
     if include_events:
         hi = (as_of_date or max(df.index.max() for df in bars.values()).to_pydatetime())
         lo = hi - timedelta(days=_EVENT_LOOKBACK_DAYS + 1)
-        events, ev_ts = _load_events(lo, hi, router=router, min_weight=min_event_weight)
+        events, ev_ts = _load_events(lo, hi, min_weight=min_event_weight)
 
     rows = []
     for sym, df in bars.items():

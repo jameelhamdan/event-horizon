@@ -60,7 +60,7 @@ class Command(BaseCommand):
     def train(self, symbols: list[str], horizons: list[int]) -> None:
         from services.forecasting.training import train_panel
 
-        result = train_panel(symbols, horizons, router='rules')
+        result = train_panel(symbols, horizons)
         for symbol, horizon, reason in result['skipped']:
             self.stdout.write(f'  ! {symbol} h{horizon}: {reason}')
         self.stdout.write(f"Trained {result['trained']} model(s) (per symbol x horizon).\n")

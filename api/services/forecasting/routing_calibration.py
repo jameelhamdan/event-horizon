@@ -350,7 +350,6 @@ def calibrate_sub_category_affinity(calib_end: datetime, horizon: int = 1,
     trading day) to avoid the same pseudo-replication ``calibrate_symbol_affinity``
     guards against, then pooled per sub-category across every symbol it ever
     routes through (unlike symbol_affinity, this is not a per-symbol table)."""
-    import numpy as np
     from core.models import Event
 
     from .features import _load_bars, to_utc_ts

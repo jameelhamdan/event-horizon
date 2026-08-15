@@ -41,9 +41,9 @@ class Source(models.Model):
         max_length=255, default='', blank=True,
         help_text=_(
             'Explicit sitemap URL for historical backfill, when it lives somewhere '
-            "other than the standard paths (robots.txt directive, /sitemap.xml, "
+            'other than the standard paths (robots.txt directive, /sitemap.xml, '
             '/sitemap_index.xml, /news-sitemap.xml) or on a different domain than '
-            "the feed URL above. Leave blank to use the standard discovery order."
+            'the feed URL above. Leave blank to use the standard discovery order.'
         ),
     )
     author_slug = models.CharField(max_length=255, default='', blank=True, help_text=_('Author/slug of the source'))
@@ -101,15 +101,7 @@ class Article(models.Model):
     content = models.TextField()
     published_on = models.DateTimeField()
 
-    related = models.ForeignKey(
-        'self',
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True
-    )
-
     # NLP fields — populated by annotate_articles (and, for judged fields, refine_articles)
-    entities = models.JSONField(default=list, blank=True)  # unused — retained for schema stability; not populated
     # sentiment = VADER polarity [-1, 1] (local, rule-based).
     sentiment = models.FloatField(null=True, blank=True)
     # FinBERT signed sentiment [-1, 1] for news article text (domain-matched).
@@ -316,8 +308,6 @@ class Event(models.Model):
     # Market indicators this event plausibly moves (a FEATURE/hypothesis, not a label).
     # Format: [{"symbol": "GC=F", "weight": 0.42}, ...] (weight signed; see routing.py)
     affected_indicators = models.JSONField(default=list, blank=True)
-    # Which router produced affected_indicators — always 'rules' (deterministic, services/forecasting/routing.py).
-    router_source = models.CharField(max_length=8, default='rules', blank=True)
     # Mirrors "affected_indicators is non-empty" as a real indexed field — the
     # route stage's pending query used to filter affected_indicators=[] directly,
     # which MongoDB can't serve from an index on a JSONField. Set wherever
@@ -468,7 +458,6 @@ class Forecast(models.Model):
     current_value        = models.FloatField(null=True, blank=True)  # last close at t
 
     # Provenance
-    router_source        = models.CharField(max_length=8, default='rules')  # llm/rules
     model_version        = models.CharField(max_length=64, blank=True)
     rationale            = models.TextField(blank=True, default='')  # plain-English driver summary — services/forecasting/rationale.py
 

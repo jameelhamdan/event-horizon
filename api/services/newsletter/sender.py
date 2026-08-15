@@ -57,28 +57,33 @@ def send_newsletter(date_str: str | None = None) -> str:
     try:
         newsletter = DailyNewsletter.objects.get(date=target_date)
     except DailyNewsletter.DoesNotExist:
-        raise ValueError(f"No newsletter found for {target_date}. Run generate_newsletter first.")
+        raise ValueError(f'No newsletter found for {target_date}. Run generate_newsletter first.')
 
     if newsletter.status == DailyNewsletter.STATUS_SENT:
-        return f"Newsletter for {target_date} was already sent ({newsletter.sent_count} recipients)."
+        return f'Newsletter for {target_date} was already sent ({newsletter.sent_count} recipients).'
 
     subscribers = list(Subscriber.objects.filter(is_active=True))
     if not subscribers:
-        return f"No active subscribers — newsletter for {target_date} not sent."
+        return f'No active subscribers — newsletter for {target_date} not sent.'
 
-    base_url = getattr(settings, "NEWSLETTER_BASE_URL", "http://localhost")
-    from_email = getattr(settings, "DEFAULT_FROM_EMAIL", "newsletter@localhost")
+    base_url = settings.NEWSLETTER_BASE_URL
+    from_email = settings.DEFAULT_FROM_EMAIL
+
+    # Build the provider before flipping status — a misconfigured mailer raises
+    # here, and leaving the newsletter at its previous status keeps the run retryable.
+    # (send_newsletter_email would otherwise absorb the same error once per
+    # subscriber and report the whole run as delivery failures.)
+    email_svc = get_email_service()
 
     newsletter.status = DailyNewsletter.STATUS_SENDING
     newsletter.save()
 
     date_str_display = newsletter.date.strftime('%A, %B %d, %Y')
-    email_svc = get_email_service()
     sent = 0
     errors = 0
 
     for sub in subscribers:
-        unsubscribe_url = f"{base_url}/newsletter/unsubscribe/{sub.token}"
+        unsubscribe_url = f'{base_url}/newsletter/unsubscribe/{sub.token}'
         html, text = _render_email(newsletter, date_str_display, base_url, unsubscribe_url)
         if send_newsletter_email(email_svc, sub, newsletter.subject, html, text, from_email, unsubscribe_url):
             sent += 1
@@ -90,6 +95,6 @@ def send_newsletter(date_str: str | None = None) -> str:
     newsletter.sent_count = sent
     newsletter.save()
 
-    logger.info("Sent newsletter %s to %d subscribers (%d errors)", target_date, sent, errors)
-    return f"Sent newsletter for {target_date} to {sent} subscribers ({errors} errors)."
+    logger.info('Sent newsletter %s to %d subscribers (%d errors)', target_date, sent, errors)
+    return f'Sent newsletter for {target_date} to {sent} subscribers ({errors} errors).'
 
