@@ -5,12 +5,12 @@ import L from "leaflet"
 import { useState, useRef, useEffect } from "react"
 import {
   MapContainer,
-  TileLayer,
   Marker,
   Popup,
   useMap,
   useMapEvents,
 } from "react-leaflet"
+import VectorBasemap from "./VectorBasemap"
 import { categoryColor } from "@/components/category"
 import { categoryShapeSvg } from "../category"
 import { timeAgo, CategoryBadge, EventMeta, useLocalizedField } from "./EventUI"
@@ -522,10 +522,7 @@ export default function MapView({
       className="h-full w-full bg-app-panel [direction:ltr]"
       zoomControl
     >
-      <TileLayer
-        attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>'
-        url="https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png"
-      />
+      <VectorBasemap />
       <FlyToSelected events={events} selectedId={selectedId} />
       <FlyToLatest events={events} />
       <ClusteredMarkers

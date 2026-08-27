@@ -10,6 +10,15 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Never add a `Co-Authored-By: Claude ...` (or any Claude-model) trailer to commit messages in this repo — enforced by a `commit-msg` hook at `.githooks/commit-msg` (activate locally with `git config core.hooksPath .githooks`), but don't rely on the hook alone: never write the trailer in the first place.
 
+### Versioning
+
+Two version numbers, bumped together in the commit that ships a change, and both named in the commit subject — `<summary> (vX.Y.Z FE / A.B.C BE)`:
+
+- **Backend** — `api/version.txt` is the single source of truth. It is the only one read at runtime (`api/app/__init__.py` loads it into `app.__version__`, which `settings/base.py` turns into `VERSION`/`ANNOTATOR_VERSION` and the `X-App-Version` response header (`app/middleware.py`)). `api/pyproject.toml`'s `version` is a **mirror** with no runtime effect (`[tool.uv] package = false`, so nothing builds a dist from it) — keep it equal to `version.txt` anyway, since a stale value there is a trap for anyone reading the manifest first. The two had drifted to 2.35.0 vs 2.49.3 before being reconciled at 2.50.0.
+- **Frontend** — `ui/package.json`'s `version`. Update `ui/package-lock.json`'s two `version` fields to match (root and `packages.""`); `npm ci` tolerates the mismatch, but leaving it drifting defeats the point of naming the version in the commit.
+
+`ANNOTATOR_VERSION` is derived from the backend version, and `annotate_deferred_batch_task`'s self-healing skip compares against it — so a backend bump is what makes a deploy re-annotate rows classified under an older commit. Don't bump it to "tidy up" without intending that.
+
 ## Commands
 
 ### Backend (Django — run from `api/`)

@@ -31,12 +31,16 @@ class Subscriber(models.Model):
 
 
 class DailyNewsletter(models.Model):
-    STATUS_DRAFT = 'draft'
+    # There is no draft state: a newsletter is public the moment it is generated
+    # (see services/newsletter/generator.py). `status` tracks the *email* send
+    # lifecycle only — it is not a visibility gate, and the public API no longer
+    # filters on it.
+    STATUS_PUBLISHED = 'published'
     STATUS_SENDING = 'sending'
     STATUS_SENT = 'sent'
     STATUS_ERROR = 'error'
     STATUS_CHOICES = [
-        (STATUS_DRAFT, 'Draft'),
+        (STATUS_PUBLISHED, 'Published'),
         (STATUS_SENDING, 'Sending'),
         (STATUS_SENT, 'Sent'),
         (STATUS_ERROR, 'Error'),
@@ -51,7 +55,7 @@ class DailyNewsletter(models.Model):
     generated_at = models.DateTimeField(auto_now_add=True)
     sent_at = models.DateTimeField(null=True, blank=True)
     sent_count = models.IntegerField(default=0)
-    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_DRAFT)
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_PUBLISHED)
     event_count = models.IntegerField(default=0)
 
     objects = MongoManager()

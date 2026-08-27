@@ -214,7 +214,8 @@ def generate_newsletter(date_str: str | None = None) -> str:
         articles=article_dicts,
         cover_image_url=cover_image_url,
         cover_image_credit=cover_image_credit,
-        status=DailyNewsletter.STATUS_DRAFT,
+        # Public on generate — no manual review step.
+        status=DailyNewsletter.STATUS_PUBLISHED,
         event_count=len(events),
     )
     logger.info('Generated newsletter %s: "%s" (%d events)', newsletter.date, subject, len(events))

@@ -106,21 +106,29 @@ class UnsubscribeView(APIView):
 
 
 class NewsletterListView(APIView):
-    """GET /api/newsletter/ — list sent newsletters"""
+    """GET /api/newsletter/ — list published newsletters
+
+    Every generated newsletter is public (there is no draft state), so this
+    lists all of them regardless of the email send lifecycle in `status`.
+    """
 
     def get(self, request) -> Response:
         limit = _parse_int(request.query_params.get('limit'), 100, 500)
-        qs = DailyNewsletter.objects.filter(status=DailyNewsletter.STATUS_SENT).order_by('-date')
+        qs = DailyNewsletter.objects.order_by('-date')
         newsletters = qs[:limit]
         serializer = NewsletterListSerializer(newsletters, many=True)
         return Response({'results': serializer.data, 'count': qs.count()})
 
 
 class NewsletterLatestView(APIView):
-    """GET /api/newsletter/latest/ — retrieve the most recently sent newsletter"""
+    """GET /api/newsletter/latest/ — retrieve the most recent newsletter
+
+    Most recent by date, published or not yet emailed — a briefing generated at
+    06:00 is readable on the site immediately, ahead of the 06:30 send.
+    """
 
     def get(self, request) -> Response:
-        newsletter = DailyNewsletter.objects.filter(status=DailyNewsletter.STATUS_SENT).first()
+        newsletter = DailyNewsletter.objects.order_by('-date').first()
         if not newsletter:
             return Response({'detail': 'No newsletter available.'}, status=status.HTTP_404_NOT_FOUND)
         return Response(NewsletterDetailSerializer(newsletter).data)
