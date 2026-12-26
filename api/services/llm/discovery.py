@@ -84,7 +84,8 @@ def _probe(model: str, key: str, insecure: bool = False) -> str:
         import httpx
         http_client = httpx.Client(verify=False)
     client = OpenAI(base_url=CHAT_URL, api_key=key, http_client=http_client, max_retries=0)
-    completion = client.chat.completions.create(model=model, messages=_PROBE, temperature=0, max_tokens=16, timeout=30)
+    # Reasoning models spend tokens before they answer: with 16 they all replied ''.
+    completion = client.chat.completions.create(model=model, messages=_PROBE, temperature=0, max_tokens=512, timeout=30)
     return (completion.choices[0].message.content or '').strip()
 
 

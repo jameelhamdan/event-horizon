@@ -462,6 +462,7 @@ _JOB_TIMEOUT = 600
 # are selected per-call via enqueue(queue=...) and services.task_registry's
 # HEAVY_TASK_QUEUES/BULK_TASKS maps — no static CELERY_TASK_ROUTES needed.
 CELERY_BROKER_URL = _REDIS_URL
+CELERY_BROKER_TRANSPORT_OPTIONS = {'queue_order_strategy': 'services.queue_order:LiveFirstCycle'}
 CELERY_RESULT_BACKEND = None  # core.models.TaskRun is the source of truth for task history/status
 # pickle (not Celery's JSON default) — task args include datetime objects
 # (start_date/end_date, etc.), which JSON can't serialize natively.
