@@ -2,8 +2,14 @@
 
 import "maplibre-gl/dist/maplibre-gl.css"
 import { maplibreGL } from "@maplibre/maplibre-gl-leaflet"
+import { setWorkerUrl } from "maplibre-gl"
+// MapLibre 6 looks for its worker next to its own file, which no longer exists
+// once Vite has bundled it. Without this the map stays blank in production.
+import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url"
 import { useEffect, useState } from "react"
 import { TileLayer, useMap } from "react-leaflet"
+
+setWorkerUrl(workerUrl)
 
 // OpenFreeMap (openfreemap.org) — public vector-tile instance: no API key, no
 // account, no request cap, commercial use explicitly allowed, and the whole

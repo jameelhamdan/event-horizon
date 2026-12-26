@@ -34,6 +34,11 @@ _HEADERS = {
     ),
 }
 
+# Others (The Guardian) do the opposite: they refuse a browser that behaves like
+# a script and serve a feed reader that says so. Tried once after a refusal.
+_FEED_READER_HEADERS = {'User-Agent': 'EventHorizon/1.0 feedreader (+https://eventhorizonai.dev)'}
+_REFUSED = (403, 406)
+
 
 class RSSException(ClientServiceException):
     code = 'rss_error'
@@ -55,6 +60,8 @@ class RSSService(BaseClientService):
         # — fetch raw bytes ourselves, then parse
         try:
             resp = requests.get(url, headers=_HEADERS, timeout=20)
+            if resp.status_code in _REFUSED:
+                resp = requests.get(url, headers=_FEED_READER_HEADERS, timeout=20)
             resp.raise_for_status()
         except requests.RequestException as exc:
             raise RSSException(f'Failed to fetch feed {url}: {exc}')

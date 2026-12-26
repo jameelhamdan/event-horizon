@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react"
 import type { SSEEvent } from "../types"
 type SSEHandler = (event: SSEEvent) => void
 
-const SSE_URL = `/api/sse`
+const SSE_URL = `/api/sse/`
 
 export function useSSE(onEvent: SSEHandler) {
   const handlerRef = useRef(onEvent)

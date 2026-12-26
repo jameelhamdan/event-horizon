@@ -7,6 +7,8 @@ import { defineConfig } from "vite"
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   assetsInclude: ["**/*.md"],
+  // MapLibre's worker is an ES module that shares a chunk with the main bundle
+  worker: { format: "es" },
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),

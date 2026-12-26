@@ -348,7 +348,9 @@ OLLAMA_MODEL_LARGE  = 'qwen3:14b'
 
 # Groq — free tier, OpenAI-compatible (https://console.groq.com).
 GROQ_API_KEYS = config('GROQ_API_KEYS', default='')
-GROQ_MODEL = 'llama-3.1-8b-instant'
+# Env-overridable for the same reason as CEREBRAS_MODEL below: llama-3.1-8b-instant
+# was retired and returned 404 on every call until this was changed.
+GROQ_MODEL = config('GROQ_MODEL', default='openai/gpt-oss-120b')
 
 # Cerebras — free tier, OpenAI-compatible (https://cloud.cerebras.ai).
 # NB: very low request quota (5 req/min, 150/hour, 2,400/day; 30k tokens/min) —

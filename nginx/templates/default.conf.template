@@ -12,6 +12,8 @@ server {
 server {
     listen 80;
     server_name ${DOMAIN} _;
+    # TLS ends in the tunnel, so nginx's own redirects would point to http://
+    absolute_redirect off;
 
     root /usr/share/nginx/html;
     index index.html;

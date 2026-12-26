@@ -1,13 +1,13 @@
 [project]
 name = "event-horizon-api"
-version = "2.51.0"   # mirror of api/version.txt — bump both together
+version = "2.51.1"   # mirror of api/version.txt — bump both together
 description = "Event Horizon — live global-event map: RSS ingestion, NLP/LLM analysis, geographic event clustering, and a DRF API."
 requires-python = ">=3.13"
 
 dependencies = [
     # Django
-    "Django==6.0.7",
-    "djangorestframework==3.17.1",
+    "Django==6.0.11",
+    "djangorestframework==3.18.2",
     "django-import-export==4.4.1",
     "django-qsessions==2.1.0",
     "python-decouple==3.8",
@@ -37,7 +37,7 @@ dependencies = [
     "httpx>=0.28.1",
 
     # HTML parsing
-    "scrapling>=0.2.9",
+    "scrapling>=0.5.4",
     # Main-article extraction (strips nav/boilerplate) — primary body extractor
     # in services/data/bodies.py, with a regex fallback when it returns nothing.
     "trafilatura>=2.0",
@@ -79,7 +79,7 @@ package = false
 # release) — patches PYSEC-2026-3447 without adding setuptools as a direct
 # project dependency it doesn't actually import.
 constraint-dependencies = [
-    "setuptools>=83.0.0",
+    "setuptools>=84.1.0",
 ]
 
 # PyTorch CPU-only wheel index. `explicit = true` means it is only consulted for

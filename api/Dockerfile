@@ -1,6 +1,8 @@
 FROM python:3.13-slim
 
-COPY ./pyproject.toml /build/pyproject.toml
+# With the lock file: without it every build installs the newest versions of
+# everything, not the ones CI tested and the forecast models were trained with.
+COPY ./pyproject.toml ./uv.lock /build/
 
 ARG TARGETARCH=amd64
 RUN apt-get update && apt-get upgrade -y \
@@ -22,7 +24,7 @@ COPY ./settings/model_names.py /model_names.py
 
 RUN pip install --no-cache-dir uv \
     && uv venv /py \
-    && uv sync --project /build --no-dev --no-install-project \
+    && uv sync --project /build --frozen --no-dev --no-install-project \
     && /py/bin/python /init_models.py \
     && adduser --disabled-password djangouser \
     && chown -R djangouser /py/huggingface

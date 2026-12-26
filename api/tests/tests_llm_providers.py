@@ -39,7 +39,7 @@ PROVIDERS = {
         'base_url': 'https://api.groq.com/openai/v1',
         'keys_var': 'GROQ_API_KEYS',
         'model_var': 'GROQ_MODEL',
-        'default_model': 'llama-3.1-8b-instant',
+        'default_model': 'openai/gpt-oss-120b',
     },
     'cerebras': {
         'base_url': 'https://api.cerebras.ai/v1',
