@@ -76,7 +76,8 @@ server {
 
     # Django static files — served directly from shared volume (hashed names → safe to cache forever)
     location ^~ /django_static/ {
-        root /;
+        # not `root /`: this nginx answers 404 for every file with it
+        alias /django_static/;
         expires 1y;
         add_header Cache-Control "public, immutable";
         add_header X-Content-Type-Options "nosniff" always;

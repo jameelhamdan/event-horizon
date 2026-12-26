@@ -1,6 +1,6 @@
 [project]
 name = "event-horizon-api"
-version = "2.51.2"   # mirror of api/version.txt — bump both together
+version = "2.51.3"   # mirror of api/version.txt — bump both together
 description = "Event Horizon — live global-event map: RSS ingestion, NLP/LLM analysis, geographic event clustering, and a DRF API."
 requires-python = ">=3.13"
 

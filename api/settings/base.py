@@ -32,7 +32,8 @@ VERSION = f'{ENV_NAME}-{app.__build__}'
 ANNOTATOR_VERSION = VERSION
 
 SECRET_KEY = config('SECRET_KEY')
-DEBUG = config('DEBUG', default=False)
+# cast matters: without it DEBUG=false is the string 'false', which is truthy
+DEBUG = config('DEBUG', default=False, cast=bool)
 
 APP_NAME = config('APP_NAME', default='eventhorizonai.dev')
 
