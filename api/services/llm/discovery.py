@@ -42,7 +42,7 @@ def _redis():
 
 def _keys() -> list[str]:
     from django.conf import settings
-    from services.llm import _parse_csv
+    from services.llm.text import _parse_csv
     return _parse_csv(settings.OPENROUTER_API_KEYS or '')
 
 
