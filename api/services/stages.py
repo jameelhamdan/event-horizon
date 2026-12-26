@@ -167,6 +167,18 @@ def _refine_ids(limit: int) -> list:
     return list(_refine_pending().order_by('-created_on').values_list('id', flat=True)[:limit])
 
 
+def _refine_still_pending(ids: list) -> list:
+    """The subset of *ids* still waiting for a verdict, in the given order.
+
+    refine has no claim lease and drains slower than the hourly tick fills it,
+    so the same newest articles are queued again while earlier copies wait
+    (measured 2026-12-26: 2292 judged in 8h, only 854 of them distinct)."""
+    from core import models as m
+    rows = m.Article.objects.filter(id__in=ids, stage=m.Article.STAGE_REFINE)
+    waiting = {str(i) for i in rows.values_list('id', flat=True)}
+    return [i for i in ids if str(i) in waiting]
+
+
 def _refine_handler(ids: list) -> int:
     from services.workflow.articles import refine_articles
     return refine_articles(ids=ids)
@@ -274,6 +286,7 @@ class Stage:
     age_field: str = 'created_on'                      # record field used to bucket pending age
     claim: Callable[[list], None] | None = None        # mark ids in-flight at dispatch
     release: Callable[[list], None] | None = None      # undo claim for never-enqueued ids
+    still_pending: Callable[[list], list] | None = None  # drop already-finished ids when a chunk starts
     enabled: Callable[[], bool] = lambda: True
     job_timeout: int | None = None                     # per-job Celery time-limit override
     error_stage_key: str | None = None                 # stage_status key for coverage error samples
@@ -337,7 +350,7 @@ REGISTRY: dict[str, Stage] = {s.name: s for s in [
         # (zeroshot 16 / cloud 8 / ollama 1).
         name='refine', label='Low-confidence — awaiting judge', model='article',
         queue='heavy-refine', chunk_size=16, limit=500, every_minutes=60,
-        handler=_refine_handler, pending_ids=_refine_ids,
+        handler=_refine_handler, pending_ids=_refine_ids, still_pending=_refine_still_pending,
         pending_count=_count(_refine_pending), pending_qs=_refine_pending,
         enabled=_refine_enabled,
         error_stage_key='refine',
@@ -498,9 +511,16 @@ def _enqueue_chunk(stage: Stage, chunk: list | None) -> None:
     enqueue(run_stage_chunk_task, stage.name, chunk, queue=stage.queue, **kwargs)
 
 
-def run_chunk(stage_name: str, ids: list | None) -> int:
-    """Worker entry point — execute one chunk (or a singleton run) of a stage."""
+def run_chunk(stage_name: str, ids: list | None, force: bool = False) -> int:
+    """Worker entry point — execute one chunk (or a singleton run) of a stage.
+
+    Ids another chunk already finished are dropped first, for stages that define
+    ``still_pending``. force=True keeps them: an admin re-running finished rows."""
     stage = REGISTRY[stage_name]
+    if ids and not force and stage.still_pending is not None:
+        ids = stage.still_pending(ids)
+        if not ids:
+            return 0
     return stage.handler(ids)
 
 

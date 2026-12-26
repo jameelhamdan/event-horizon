@@ -22,6 +22,15 @@ logger = logging.getLogger(__name__)
 # and translations focused on the title/summary (not full article bodies).
 _MAX_CHARS = 1000
 _MAX_NEW_TOKENS = 512
+# Texts decoded together. Beam search holds a cache for every text x 4 beams
+# until the longest one ends, so one batch for a whole chunk is a memory spike.
+_BATCH_SIZE = 4
+
+
+def _max_new_tokens(input_tokens: int) -> int:
+    """Output cap for a batch *input_tokens* wide. Without it, one text the model
+    starts repeating itself on keeps the whole batch decoding to 512 tokens."""
+    return min(_MAX_NEW_TOKENS, 2 * input_tokens + 32)
 
 
 def _build_model():
@@ -49,17 +58,22 @@ def translate_en_ar_batch(texts: list[str]) -> list[str | None]:
     idxs = [i for i, t in enumerate(texts) if t and t.strip()]
     if not idxs:
         return [None] * len(texts)
-    clipped = [texts[i][:_MAX_CHARS] for i in idxs]
+    # Similar lengths together: less padding, and short texts get a tight cap.
+    idxs.sort(key=lambda i: len(texts[i]))
 
     out: list[str | None] = [None] * len(texts)
-    try:
-        inputs = tokenizer(clipped, return_tensors='pt', padding=True, truncation=True, max_length=512)
-        outputs = model.generate(**inputs, max_new_tokens=_MAX_NEW_TOKENS)
-        decoded = tokenizer.batch_decode(outputs, skip_special_tokens=True)
-    except Exception:
-        logger.exception('[translation] batch translation failed')
-        return out
-
-    for i, text in zip(idxs, decoded):
-        out[i] = text.strip() or None
+    for start in range(0, len(idxs), _BATCH_SIZE):
+        batch = idxs[start:start + _BATCH_SIZE]
+        try:
+            inputs = tokenizer(
+                [texts[i][:_MAX_CHARS] for i in batch],
+                return_tensors='pt', padding=True, truncation=True, max_length=512,
+            )
+            outputs = model.generate(**inputs, max_new_tokens=_max_new_tokens(inputs['input_ids'].shape[1]))
+            decoded = tokenizer.batch_decode(outputs, skip_special_tokens=True)
+        except Exception:
+            logger.exception('[translation] batch translation failed (%d text(s))', len(batch))
+            continue
+        for i, text in zip(batch, decoded):
+            out[i] = text.strip() or None
     return out

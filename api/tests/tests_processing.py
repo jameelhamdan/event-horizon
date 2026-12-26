@@ -126,6 +126,40 @@ def test_translation_empty_input():
     assert translation.translate_en_ar_batch([]) == []
 
 
+def test_translation_small_batches_keep_order_and_cap_output():
+    from services import translation
+    from unittest.mock import patch
+    calls = []
+
+    class _Ids:
+        def __init__(self, texts):
+            self.texts, self.shape = texts, (len(texts), max(len(t) for t in texts))
+
+    class _Tok:
+        def __call__(self, texts, **kw):
+            return {'input_ids': _Ids(texts)}
+
+        def batch_decode(self, outputs, **kw):
+            return [f'ar:{t}' for t in outputs]
+
+    class _Model:
+        def generate(self, input_ids, max_new_tokens):
+            calls.append((len(input_ids.texts), max_new_tokens))
+            if 'boom' in input_ids.texts:
+                raise RuntimeError('boom')
+            return input_ids.texts
+
+    texts = ['x' * n for n in (300, 5, 40, 6, 41, 7, 301, 8, 42)] + ['']
+    with patch.object(translation, '_get_model', return_value=(_Tok(), _Model())):
+        assert translation.translate_en_ar_batch(texts) == [f'ar:{t}' if t else None for t in texts]
+        assert [n for n, _ in calls] == [4, 4, 1]
+        assert calls[0][1] == 2 * 8 + 32   # short names get a tight cap
+        assert calls[-1][1] == 512         # never above the model's limit
+        # A failing batch only loses its own texts.
+        got = translation.translate_en_ar_batch(['boom', 'a', 'b', 'c', 'longer text'])
+    assert got == [None, None, None, None, 'ar:longer text']
+
+
 def test_translation_blank_strings_skip_model():
     from services import translation
     from unittest.mock import patch
@@ -344,6 +378,7 @@ _TESTS = [
     test_vader_empty_input,
     test_translation_disabled_returns_none_list,
     test_translation_empty_input,
+    test_translation_small_batches_keep_order_and_cap_output,
     test_translation_blank_strings_skip_model,
     test_finbert_disabled_returns_none_list,
     test_finbert_to_signed_positive_dominant,

@@ -200,6 +200,28 @@ def test_run_chunk_routes_to_handler():
         assert S.run_chunk('tag', [1, 2, 3]) == 3
 
 
+def test_run_chunk_drops_ids_already_finished():
+    from services import stages as S
+    seen = []
+    fake = _patched_stage(
+        S.REGISTRY['refine'],
+        handler=lambda ids: seen.append(ids) or len(ids),
+        still_pending=lambda ids: [i for i in ids if i > 1],
+    )
+    with patch.dict(S.REGISTRY, {'refine': fake}):
+        assert S.run_chunk('refine', [1, 2, 3]) == 2
+        assert S.run_chunk('refine', [1]) == 0          # nothing left → handler not called
+        assert S.run_chunk('refine', [1, 2], force=True) == 2  # admin re-run keeps finished rows
+    assert seen == [[2, 3], [1, 2]]
+
+
+def test_refine_rechecks_pending():
+    """refine has no claim, so without this check duplicates are judged twice."""
+    from services.stages import REGISTRY
+    assert REGISTRY['refine'].claim is None
+    assert REGISTRY['refine'].still_pending is not None
+
+
 def test_is_backfill_reads_extra_data_marker():
     """The analyze/annotate split hinges entirely on this: backfill-tagged
     articles never reach 'analyze' regardless of how recently they were
@@ -302,6 +324,8 @@ TESTS = [
     test_dispatch_releases_unclaimed_on_enqueue_failure,
     test_singleton_dispatch_enqueues_once,
     test_run_chunk_routes_to_handler,
+    test_run_chunk_drops_ids_already_finished,
+    test_refine_rechecks_pending,
     test_tag_pending_narrows_at_db_and_keeps_python_safety_net,
     test_run_due_stages_isolates_stage_failures,
 ]

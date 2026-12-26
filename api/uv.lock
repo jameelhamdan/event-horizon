@@ -554,7 +554,7 @@ wheels = [
 
 [[package]]
 name = "event-horizon-api"
-version = "2.51.4"
+version = "2.51.5"
 source = { virtual = "." }
 dependencies = [
     { name = "boto3" },

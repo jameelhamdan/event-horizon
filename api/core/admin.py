@@ -25,7 +25,8 @@ def _enqueue_stage_for_selected(modeladmin, request, queryset, stage: str, noun:
     from services.tasks import run_stage_chunk_task
     ids = [obj.pk for obj in queryset]
     if ids:
-        enqueue(run_stage_chunk_task, stage, ids, queue=REGISTRY[stage].queue)
+        # force: the user picked these rows, so re-run them even if already finished.
+        enqueue(run_stage_chunk_task, stage, ids, force=True, queue=REGISTRY[stage].queue)
     modeladmin.message_user(request, f'{verb} enqueued for {len(ids)} {noun}(s).', messages.SUCCESS)
 
 

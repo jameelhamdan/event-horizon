@@ -95,11 +95,11 @@ def dispatch_stage_task(stage_name: str, force: bool = True) -> int:
 
 @shared_task(**_RETRY_KW)
 @_log_task
-def run_stage_chunk_task(stage_name: str, ids: list | None = None) -> int:
+def run_stage_chunk_task(stage_name: str, ids: list | None = None, force: bool = False) -> int:
     """Execute one chunk (or a singleton run) of a pipeline stage. Idempotent —
     every stage handler tolerates re-runs on the same ids."""
     from services.stages import run_chunk
-    return run_chunk(stage_name, ids)
+    return run_chunk(stage_name, ids, force=force)
 
 
 # ── Configurationless first-load bootstrap ───────────────────────────────────────
